@@ -81,6 +81,8 @@ label.row { cursor: pointer; }
 .cell .bit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell .bit + .bit { border-left: 2px solid #fff; padding-left: .3rem; }
 .cell .lane + .lane { border-top: 2px solid #fff; }
+.cell .lane::before { content: attr(data-v); flex: none; align-self: stretch; display: flex; align-items: center; padding: 0 .3rem; background: var(--ink); color: #fff; font-weight: 700; }
+.cell .lane:not([data-v])::before { content: none; }
 .cell .gap { flex: 1; background: var(--hollow); }
 .cell.changed::after, .cell.extra::after { content: ""; position: absolute; top: 0; right: 0; border: solid transparent; border-width: 0 13px 13px 0; border-right-color: #fff; border-top-width: 0; filter: drop-shadow(0 0 1px var(--ink)); }
 .cell.skipped { color: var(--soft); background: #fff; border: 2px dashed #9aa9b3; align-items: center; padding: 0 .4rem; text-decoration: line-through; }
@@ -165,3 +167,49 @@ dialog .foot .push { margin-left: auto; }
 .edit td, .edit th { padding: .2rem .6rem .2rem 0; }
 .edit td:first-child { width: 45%; } .edit td:first-child input { width: 100%; }
 @media (max-width: 700px) { main, #top { padding-left: 1rem; padding-right: 1rem; } .bal .mid { width: 8rem; } #top .folder { margin: 0 0 .6rem; } }
+
+/* utskrift */
+#top .version { border-left: 1px solid var(--thread); padding-left: .75rem; white-space: nowrap; }
+.onlyprint { display: none; }
+@page { size: A4 portrait; margin: 12mm; }
+@page liggande { size: A4 landscape; margin: 10mm; }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; font-size: 10pt; }
+  #top, #banner, dialog, .noprint, .brush, .fill { display: none !important; }
+  .onlyprint { display: block; }
+  main { max-width: none; padding: 0; gap: 3.5mm; }
+  main.on-vecka, main.on-schema { page: liggande; }
+  h1 { font-size: 17pt; }
+  h2 { font-size: 12pt; break-after: avoid; }
+  .clothwrap { overflow: visible; border: 0; }
+  .cloth { min-width: 0; --rh: clamp(4.5mm, calc(140mm / var(--rows) - .55mm), 8mm); line-height: 1.1; }
+  .cloth col.first { width: 50mm; }
+  .cloth td, .cell { height: var(--rh); }
+  .cloth thead th { padding: 1mm; }
+  .cloth .cat th { padding: 0 1mm .4mm; height: var(--rh); vertical-align: bottom; }
+  .cloth tbody th { padding: 0 1mm; }
+  .cell { font-size: 9pt; background: #fff; box-shadow: inset 0 0 0 1px var(--thread); }
+  .cell.alt { flex-direction: row; font-size: 8pt; }
+  .cell .lane + .lane { border-top: 0; border-left: 2px solid #fff; }
+  .cell.skipped { border-width: 1px; box-shadow: none; }
+  .cloth tr, .bal tr, .list li, .detail li { break-inside: avoid; }
+  .cat { break-after: avoid; }
+  .panel { padding: 0; border: 0; }
+  .split { margin-top: 2mm; gap: 1.5mm; }
+  .split .bar { height: 8mm; }
+  .split b { font-size: 14pt; }
+  .splits.two { grid-template-columns: 1fr 1fr; gap: 8mm; }
+  .bal { line-height: 1.1; }
+  .bal td, .bal th { padding: .7mm 1mm; }
+  .bal thead th { padding-bottom: 0; }
+  .bal .cat th { padding-top: 2.5mm; }
+  .bal .mid { width: 46mm; }
+  .bal .b { min-height: 3.6mm; }
+  .bal .b + .b { margin-top: 0; }
+  .bal .b i { height: 3mm; }
+  .bal .b.n i { height: 1.8mm; }
+  .bal .b span { font-size: 9pt; }
+  .detail { padding: 2mm; margin: 0 0 2mm; }
+  .list li { padding: 1.5mm 2mm; }
+}

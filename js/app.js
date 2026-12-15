@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
+  const APP_VERSION = '0.3'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
   const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
@@ -67,6 +68,7 @@
     else if (st === 'locked') box.append(btn(`Öppna mappen ${St.folder}`, guard(St.unlock), 'main'));
     else if (st === 'none' && S()) box.append('Sparas bara i webbläsaren', btn('Välj mapp', guard(St.pick)));
     else if (st === 'unsupported') box.append('Sparas bara i webbläsaren. Mappar kräver Chrome eller Edge.');
+    box.append(h('span', { class: 'version', title: 'Den version av appen som körs nu' }, `Version ${APP_VERSION}`));
     $('top').replaceChildren(h('div', { class: 'brand' }, 'Familjesysslor'), S() ? h('nav', { 'aria-label': 'Skärmar' }, TABS.map(([id, t]) => h('button', { type: 'button', 'data-k': 'tab' + id, 'aria-current': ui.tab === id && 'page', onclick: () => { ui.tab = id; keep(); render(); window.scrollTo(0, 0); } }, t))) : '', box);
     const b = $('banner'), i = St.info || {};
     if (st === 'conflict') b.replaceChildren(
@@ -78,11 +80,15 @@
     else if (st === 'error') b.replaceChildren(h('div', {}, h('strong', {}, 'Det gick inte att spara i mappen. '), `${i.text || ''} Allt finns kvar i webbläsaren.`), btn('Försök igen', () => St.sync()), btn('Välj mapp', guard(St.pick)));
     else b.replaceChildren();
   }
+  /* Utskrift: skärmen som visas skrivs ut utan knappar, se @media print i style.css. */
+  const printBtn = name => btn('Skriv ut', () => { const t = document.title; document.title = 'Familjesysslor ' + name; window.print(); document.title = t; }, '', { 'data-k': 'print' });
+  const printed = () => { const t = M.todayISO(); return h('p', { class: 'onlyprint small soft' }, `Utskrivet ${M.niceDate(t)} ${t.slice(0, 4)}`); };
   const guard = fn => () => Promise.resolve(fn()).catch(e => alertBox('Det gick inte', e.message));
   function render() {
     const k = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
     const wrap = document.querySelector('.clothwrap'), sx = wrap ? wrap.scrollLeft : 0;
     drawTop();
+    $('main').className = 'on-' + (S() ? ui.tab : 'start');
     $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
     const w2 = document.querySelector('.clothwrap'); if (w2) w2.scrollLeft = sx;
     if (k && !$('dlg').open) { const el = [...document.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (el) el.focus({ preventScroll: true }); }
@@ -129,7 +135,7 @@
       body.push(h('tr', { class: 'cat' }, h('th', { colspan: 8, scope: 'rowgroup' }, cat)));
       for (const c of r) body.push(h('tr', {}, h('th', { scope: 'row' }, rowHead(c)), heads.map((_, i) => h('td', {}, cellFn(c, i)))));
     }
-    return h('div', { class: 'clothwrap ' + (cls || '') }, h('table', { class: 'cloth' },
+    return h('div', { class: 'clothwrap ' + (cls || '') }, h('table', { class: 'cloth', style: { '--rows': body.length } },
       h('colgroup', {}, h('col', { class: 'first' }), heads.map(() => h('col', {}))),
       h('thead', {}, h('tr', {}, h('td', {}), heads)), h('tbody', {}, body)));
   }
@@ -155,11 +161,11 @@
     if (ui.who !== 'alla' && !s.people.includes(ui.who)) ui.who = 'alla';
     return [
       empty ? h('div', { class: 'empty' }, h('p', {}, 'Schemat är tomt. Fyll i vem som gör vad i Grundschema, så visas veckan här.'), btn('Till Grundschema', () => { ui.tab = 'schema'; keep(); render(); }, 'main')) :
-        h('section', { class: 'form' }, h('h2', {}, `I dag, ${M.DAYS_LONG[M.dow(today)]} ${M.niceDate(today)}`),
+        h('section', { class: 'form noprint' }, h('h2', {}, `I dag, ${M.DAYS_LONG[M.dow(today)]} ${M.niceDate(today)}`),
           h('div', { class: 'today' }, s.people.map(p => { const e = mine(p); return h('div', { class: color(p) }, h('strong', {}, p), e.length ? h('ul', {}, e.map(x => h('li', {}, x))) : h('p', { class: 'soft' }, 'Inget i schemat')); }))),
       h('div', { class: 'head' }, h('h1', {}, `Vecka ${wk.w}`), h('span', { class: 'soft' }, `${M.niceDate(monday)} – ${M.niceDate(days[6])} ${days[6].slice(0, 4)}`),
-        h('div', { class: 'row' }, btn('Förra', () => { monday = M.addDays(monday, -7); render(); }, '', { 'data-k': 'prev' }), btn('Nästa', () => { monday = M.addDays(monday, 7); render(); }, '', { 'data-k': 'next' }), monday !== M.monday(today) && btn('Den här veckan', () => { monday = M.monday(today); render(); })),
-        h('div', { class: 'row push' }, roomSwitch(), seg('Visa', [['alla', 'Alla'], ...s.people.map(p => [p, p])], ui.who, v => { ui.who = v; keep(); render(); }), btn('Ändra hela veckan', () => spanDialog(days)))),
+        h('div', { class: 'row noprint' }, btn('Förra', () => { monday = M.addDays(monday, -7); render(); }, '', { 'data-k': 'prev' }), btn('Nästa', () => { monday = M.addDays(monday, 7); render(); }, '', { 'data-k': 'next' }), monday !== M.monday(today) && btn('Den här veckan', () => { monday = M.monday(today); render(); })),
+        h('div', { class: 'row push noprint' }, roomSwitch(), seg('Visa', [['alla', 'Alla'], ...s.people.map(p => [p, p])], ui.who, v => { ui.who = v; keep(); render(); }), btn('Ändra hela veckan', () => spanDialog(days)), printBtn(`vecka ${wk.w} ${wk.y}`))),
       cloth(days.map((d, i) => h('th', { scope: 'col', class: d === today && 'now' }, h('button', { type: 'button', 'data-k': 'd' + i, title: 'Ändra hela dagen', onclick: () => spanDialog([d]) }, `${M.DAYS[i]} ${M.shortDate(d)}`))),
         rowsOf(used), (c, i) => {
           const d = days[i], on = c.names.filter(n => !M.chore(s, n).off || M.entry(s, d, n)), rooms = on.length ? on : c.names.slice(0, 1), es = rooms.map(n => M.entry(s, d, n)), e = es[0], label = `${c.name}, ${M.DAYS_LONG[i]}: `;
@@ -177,8 +183,9 @@
           const mark = e.status === 'plan' && (e.note || e.ownMin != null) ? 'changed' : e.status;
           return h('button', { ...base, class: 'cell ' + mark + dim, 'aria-label': label + t + note, title: t + note }, bits(e.who));
         }, c => c.name),
-      h('div', { class: 'legend small soft' }, h('span', {}, 'Klicka på en ruta när något blev annorlunda.'), h('span', {}, h('i', { class: 'mark' }), 'Ändrat mot planen'), h('span', {}, h('i', { class: 'mark skip' }), 'Blev inte av')),
-      tasks.length ? h('section', { class: 'form' }, h('h2', {}, 'Engångssaker den här veckan'), taskList(tasks)) : ''
+      h('div', { class: 'legend small soft' }, h('span', { class: 'noprint' }, 'Klicka på en ruta när något blev annorlunda.'), h('span', {}, h('i', { class: 'mark' }), 'Ändrat mot planen'), h('span', {}, h('i', { class: 'mark skip' }), 'Blev inte av')),
+      tasks.length ? h('section', { class: 'form' }, h('h2', {}, 'Engångssaker den här veckan'), taskList(tasks)) : '',
+      printed()
     ];
   }
   function devDialog(d, title, all) {
@@ -229,8 +236,8 @@
     const set = fn => { fn(); keep(); render(); };
     const t = M.totals(s, M.typicalWeek(s, plan));
     return [
-      h('div', { class: 'head' }, h('h1', {}, 'Grundschema'), h('label', { class: 'row push' }, 'Ändringar gäller från och med', h('input', { type: 'date', value: from, 'data-k': 'from', onchange: e => { if (M.isDate(e.target.value)) { ui.planFrom = e.target.value; ui.stamp = M.todayISO(); keep(); render(); } } }))),
-      h('p', { class: 'soft' }, `Det som gällde före ${M.niceDate(from)} påverkas inte.` + (next ? ` Ett annat schema tar över ${M.niceDate(next.from)} ${next.from.slice(0, 4)}.` : '')),
+      h('div', { class: 'head' }, h('h1', {}, 'Grundschema'), h('label', { class: 'row push noprint' }, 'Ändringar gäller från och med', h('input', { type: 'date', value: from, 'data-k': 'from', onchange: e => { if (M.isDate(e.target.value)) { ui.planFrom = e.target.value; ui.stamp = M.todayISO(); keep(); render(); } } })), h('div', { class: 'noprint' }, printBtn('grundschema')), h('span', { class: 'onlyprint soft' }, (x => `Gäller från och med ${M.niceDate(x)} ${x.slice(0, 4)}`)(plan.from || from))),
+      h('p', { class: 'soft noprint' }, `Det som gällde före ${M.niceDate(from)} påverkas inte.` + (next ? ` Ett annat schema tar över ${M.niceDate(next.from)} ${next.from.slice(0, 4)}.` : '')),
       h('div', { class: 'brush' },
         h('div', { class: 'row' }, h('span', { class: 'lbl' }, b.alt ? 'Udda veckor' : 'Fyll i med'), whoPick(b.erase ? [] : b.u, v => set(() => { b.erase = false; b.u = v; if (!v.length && !(b.alt && b.j.length)) b.u = [s.people[0]]; }), 'bu'),
           h('button', { type: 'button', class: 'who cx', 'data-k': 'erase', 'aria-pressed': String(b.erase), onclick: () => set(() => b.erase = !b.erase) }, 'Sudda'),
@@ -245,14 +252,16 @@
         }
         const split = cell && !M.same(cell.u, cell.j);
         const label = !cell ? 'ingen' : split ? `udda veckor ${names(cell.u)}, jämna veckor ${names(cell.j)}` : names(cell.u);
-        const lane = who => h('span', { class: 'lane' }, who.length ? bits(who) : h('span', { class: 'gap' }));
+        const lane = (who, v) => h('span', { class: 'lane', 'data-v': v }, who.length ? bits(who) : h('span', { class: 'gap' }));
         return h('button', { type: 'button', class: 'cell' + (split ? ' alt' : ''), 'data-k': c.name + i, 'data-c': c.names.join('\n'), 'data-i': i, 'aria-label': `${c.name}, ${M.DAYS_LONG[i]}: ${label}`, title: label,
           onpointerdown: e => { if (e.button) return; drag = { cell: eq(cell, paint()) ? null : paint(), seen: new Set() }; e.target.releasePointerCapture && e.target.closest('.cell').hasPointerCapture(e.pointerId) && e.target.closest('.cell').releasePointerCapture(e.pointerId); dragTo(c.names.join('\n'), i); },
           onclick: e => { if (!e.detail) put(c, [i], eq(cell, paint()) ? null : paint()); } },
-          !cell ? '' : split ? [lane(cell.u), lane(cell.j)] : bits(cell.u));
+          !cell ? '' : split ? [lane(cell.u, 'U'), lane(cell.j, 'J')] : bits(cell.u));
       }, c => h('div', { class: 'names' }, h('span', {}, c.name), h('button', { type: 'button', class: 'link fill', 'data-k': 'all' + c.name, 'aria-label': `Alla dagar: ${c.name}`, onclick: () => put(c, [0, 1, 2, 3, 4, 5, 6], paint()) }, 'alla')), 'draw'),
-      h('div', { class: 'head' }, h('div', { class: 'sum' }, h('strong', {}, 'En vanlig vecka'), s.people.map(p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), `${p}: ${M.dur(t.people[p].min)}, ${M.num(t.people[p].n)} sysslor`))), h('div', { class: 'push' }, link('Lägg till eller ändra sysslor', () => { ui.tab = 'installningar'; keep(); render(); }))),
-      s.plans.length > 1 ? h('section', { class: 'form' }, h('h2', {}, 'Schemaversioner'), h('ul', { class: 'list' }, s.plans.map((p, i) => h('li', {}, h('span', { class: 'grow' }, `Från ${M.niceDate(p.from)} ${p.from.slice(0, 4)}`), link('Visa', () => { ui.planFrom = p.from; ui.stamp = M.todayISO(); keep(); render(); }), i ? link('Ta bort', () => confirmBox('Ta bort schemaversionen?', `Schemat före ${M.niceDate(p.from)} fortsätter då att gälla. Statistiken räknas om.`, 'Ta bort', () => change(S => S.plans = S.plans.filter(x => x.from !== p.from)))) : '')))) : ''
+      Object.values(plan.cells).some(r => r.some(x => x && !M.same(x.u, x.j))) ? h('p', { class: 'small soft' }, 'U är udda veckor, J är jämna veckor.') : '',
+      h('div', { class: 'head' }, h('div', { class: 'sum' }, h('strong', {}, 'En vanlig vecka'), s.people.map(p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), `${p}: ${M.dur(t.people[p].min)}, ${M.num(t.people[p].n)} sysslor`))), h('div', { class: 'push noprint' }, link('Lägg till eller ändra sysslor', () => { ui.tab = 'installningar'; keep(); render(); }))),
+      s.plans.length > 1 ? h('section', { class: 'form noprint' }, h('h2', {}, 'Schemaversioner'), h('ul', { class: 'list' }, s.plans.map((p, i) => h('li', {}, h('span', { class: 'grow' }, `Från ${M.niceDate(p.from)} ${p.from.slice(0, 4)}`), link('Visa', () => { ui.planFrom = p.from; ui.stamp = M.todayISO(); keep(); render(); }), i ? link('Ta bort', () => confirmBox('Ta bort schemaversionen?', `Schemat före ${M.niceDate(p.from)} fortsätter då att gälla. Statistiken räknas om.`, 'Ta bort', () => change(S => S.plans = S.plans.filter(x => x.from !== p.from)))) : '')))) : '',
+      printed()
     ];
   }
   let drag = null;
@@ -283,10 +292,11 @@
     const s = S(); if (ui.place !== 'alla' && !s.places.includes(ui.place)) ui.place = 'alla';
     const list = s.tasks.filter(t => ui.place === 'alla' || t.place === ui.place), todo = list.filter(t => !t.done).sort(byDate), done = list.filter(t => t.done).sort((a, b) => a.done < b.done ? 1 : -1);
     return [
-      h('div', { class: 'head' }, h('h1', {}, 'Engångssaker'), btn('Lägg till', () => taskDialog(null), 'main'), s.places.length > 1 ? h('div', { class: 'push' }, seg('Plats', [['alla', 'Alla platser'], ...s.places.map(p => [p, p])], ui.place, v => { ui.place = v; keep(); render(); })) : ''),
-      h('p', { class: 'soft' }, 'Det som inte går på schema. Räknas i statistiken när du har bockat av det.'),
+      h('div', { class: 'head' }, h('h1', {}, 'Engångssaker'), h('div', { class: 'row noprint' }, btn('Lägg till', () => taskDialog(null), 'main'), printBtn('engångssaker')), s.places.length > 1 ? h('div', { class: 'push noprint' }, seg('Plats', [['alla', 'Alla platser'], ...s.places.map(p => [p, p])], ui.place, v => { ui.place = v; keep(); render(); })) : ''),
+      h('p', { class: 'soft noprint' }, 'Det som inte går på schema. Räknas i statistiken när du har bockat av det.'),
       todo.length ? taskList(todo) : h('div', { class: 'empty' }, h('p', {}, 'Inget att göra just nu. Lägg till sådant som besiktning, barnkläder, presenter eller ett kalas att planera.')),
-      done.length ? h('section', { class: 'form' }, h('h2', {}, 'Klart'), taskList(done)) : ''
+      done.length ? h('section', { class: 'form' }, h('h2', {}, 'Klart'), taskList(done)) : '',
+      printed()
     ];
   }
   function taskDialog(t, finish) {
@@ -337,15 +347,16 @@
     const up = f => { f(); keep(); render(); };
     const gone = [[t.changed, 'bytte person'], [t.extra, 'gjordes utöver planen'], [t.skipped, 'blev inte av']].filter(x => x[0]).map(x => `${x[0]} ${x[1]}`).join(', ');
     return [
-      h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('select', { 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
-        ui.period === 'eget' ? h('div', { class: 'row' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
-        h('div', { class: 'row push' }, roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)))),
+      h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('span', { class: 'onlyprint soft' }, [P[ui.period], ui.view !== 'alla' && `bara ${ui.view}`, !typical && ui.scope !== 'allt' && (ui.scope === 'vardag' ? 'bara vardagssysslor' : 'bara engångssaker')].filter(Boolean).join(', ')), h('select', { class: 'noprint', 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
+        ui.period === 'eget' ? h('div', { class: 'row noprint' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
+        h('div', { class: 'row push noprint' }, roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)), printBtn('statistik'))),
       h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. Planen räknas som gjord om inget annat är noterat.`),
-        typical ? '' : h('div', { class: 'push' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], ui.scope, v => up(() => ui.scope = v)))),
+        typical ? '' : h('div', { class: 'push noprint' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], ui.scope, v => up(() => ui.scope = v)))),
       !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : 'Det finns inget att räkna för det här urvalet.')) : [
         h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
         h('section', { class: 'panel' }, balance(s, rows, people, show, typical))
-      ]
+      ],
+      printed()
     ].flat();
   }
   function splitBar(t, k, title, fmt) {
