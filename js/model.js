@@ -4,7 +4,7 @@
   const DAYS = ['mån', 'tis', 'ons', 'tor', 'fre', 'lör', 'sön'];
   const DAYS_LONG = ['måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag'];
   const MONTHS = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'];
-  const CATS = ['Barnen', 'Mat', 'Tvätt', 'Städning', 'Övrigt'];
+  const CATS = ['Barnen', 'Mat', 'Tvätt', 'Städning', 'Övrigt', 'Nattning'];
   const KINDS = ['Bilen', 'Barnkläder', 'Presenter', 'Fester och kalas', 'Hus och hem', 'Ärenden', 'Övrigt'];
   const DEFAULT_CHORES = [
     ['Lämna barnen', 'Barnen', 30], ['Hämta barnen', 'Barnen', 30],
@@ -16,7 +16,7 @@
     ['Ta ut soporna', 'Övrigt', 10]
   ];
   /* Sysslor som görs rum för rum. Varje rum är en egen syssla, ”Röja upp: Hall”, och räknas för sig. */
-  const VERSION = 2;
+  const VERSION = 3;
   const ROOMS = ['Vardagsrum', 'Sovrum', 'Barnens rum', 'Hall'];
   const ROOM_MIN = { 'Röja upp': { 'Vardagsrum': 10, 'Sovrum': 5, 'Barnens rum': 10, 'Hall': 5 }, 'Städa golv': { 'Vardagsrum': 15, 'Sovrum': 10, 'Barnens rum': 10, 'Hall': 5 } };
   const roomMin = (g, r) => (ROOM_MIN[g] || {})[r] || 10;
@@ -51,6 +51,12 @@
   /* Version 1 hade en rad för maten och en per städsyssla. Allt som är ifyllt följer med till de nya raderna. */
   function upgrade(S) {
     if (!S || S.v >= VERSION) return S;
+    if (!(S.v >= 2)) splitRows(S);
+    S.kids = S.kids || [];
+    S.v = VERSION;
+    return S;
+  }
+  function splitRows(S) {
     const has = n => S.chores.some(c => c.name.toLowerCase() === n.toLowerCase());
     if (has('Röja upp efter maten') && !has('Röja upp efter middag')) renameChore(S, chore(S, 'Röja upp efter maten') ? 'Röja upp efter maten' : S.chores.find(c => c.name.toLowerCase() === 'röja upp efter maten').name, 'Röja upp efter middag');
     const meals = DEFAULT_CHORES.filter(c => c[1] === 'Mat').map(c => c[0].toLowerCase());
@@ -68,8 +74,6 @@
       for (const p of S.plans) if (p.cells[g]) { for (const x of list) p.cells[x.name] = JSON.parse(JSON.stringify(p.cells[g])); delete p.cells[g]; }
       for (const d of Object.values(S.dev)) if (d[g]) { for (const x of list) d[x.name] = { ...d[g], who: d[g].who.slice(), min: d[g].min == null ? null : Math.round(d[g].min / list.length) }; delete d[g]; }
     }
-    S.v = VERSION;
-    return S;
   }
   const groups = S => [...new Set([...Object.keys(ROOM_MIN), ...S.chores.filter(c => c.group).map(c => c.group)])];
   /* Slår på en rumssyssla. Den får samma schema som de andra rummen, där de är överens. */
@@ -87,6 +91,24 @@
       const cells = sib.map(x => p.cells[x.name] && p.cells[x.name][i] || null);
       if (cells[0] && cells.every(x => x && same(x.u, cells[0].u) && same(x.j, cells[0].j))) setCell(p, name, i, cells[0]);
     }
+  }
+  /* Barn: varje barn har en egen nattningsrad, ”Natta Ella”, sist i schemat. */
+  const nightOf = kid => 'Natta ' + kid;
+  const kidOf = (S, name) => S.kids.find(k => nightOf(k) === name);
+  function addKid(S, kid) {
+    const sib = S.kids.map(k => chore(S, nightOf(k))).find(Boolean);
+    const old = S.chores.find(c => c.name.toLowerCase() === nightOf(kid).toLowerCase());
+    if (old) { if (old.name !== nightOf(kid)) renameChore(S, old.name, nightOf(kid)); old.cat = 'Nattning'; old.off = false; }
+    else S.chores.push({ name: nightOf(kid), cat: 'Nattning', min: sib ? sib.min : 30, off: false });
+    S.kids.push(kid);
+  }
+  function renameKid(S, a, b) {
+    if (chore(S, nightOf(a))) renameChore(S, nightOf(a), nightOf(b));
+    S.kids = S.kids.map(k => k === a ? b : k);
+  }
+  function removeKid(S, kid, today) {
+    if (chore(S, nightOf(kid))) removeChore(S, nightOf(kid), today);
+    S.kids = S.kids.filter(k => k !== kid);
   }
   function renameRoom(S, a, b) {
     for (const c of S.chores.filter(c => c.room === a)) { renameChore(S, c.name, c.group + ': ' + b); c.room = b; }
@@ -205,6 +227,6 @@
   const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
   const num = n => String(Math.round(n * 10) / 10).replace('.', ',');
 
-  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
+  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Model = api;
 })(typeof window === 'undefined' ? globalThis : window);

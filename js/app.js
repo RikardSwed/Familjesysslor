@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
-  const APP_VERSION = '0.3.1'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
+  const APP_VERSION = '0.4'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
   const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
@@ -264,7 +264,7 @@
           !cell ? '' : split ? [lane(cell.u, 'U'), lane(cell.j, 'J')] : bits(cell.u));
       }, c => h('div', { class: 'names' }, h('span', {}, c.name), h('button', { type: 'button', class: 'link fill', 'data-k': 'all' + c.name, 'aria-label': `Alla dagar: ${c.name}`, onclick: () => put(c, [0, 1, 2, 3, 4, 5, 6], paint()) }, 'alla')), 'draw'),
       Object.values(plan.cells).some(r => r.some(x => x && !M.same(x.u, x.j))) ? h('p', { class: 'small soft' }, 'U är udda veckor, J är jämna veckor.') : '',
-      h('div', { class: 'head' }, h('div', { class: 'sum' }, h('strong', {}, 'En vanlig vecka'), s.people.map(p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), `${p}: ${M.dur(t.people[p].min)}, ${M.num(t.people[p].n)} sysslor`))), h('div', { class: 'push noprint' }, link('Lägg till eller ändra sysslor', () => { ui.tab = 'installningar'; keep(); render(); }))),
+      h('div', { class: 'head' }, h('div', { class: 'sum' }, h('strong', {}, 'En vanlig vecka'), s.people.map(p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), `${p}: ${M.dur(t.people[p].min)}, ${M.num(t.people[p].n)} sysslor`))), h('div', { class: 'push noprint' }, link('Lägg till barn eller ändra sysslor', () => { ui.tab = 'installningar'; keep(); render(); }))),
       s.plans.length > 1 ? h('section', { class: 'form noprint' }, h('h2', {}, 'Schemaversioner'), h('ul', { class: 'list' }, s.plans.map((p, i) => h('li', {}, h('span', { class: 'grow' }, `Från ${M.niceDate(p.from)} ${p.from.slice(0, 4)}`), link('Visa', () => { ui.planFrom = p.from; ui.stamp = M.todayISO(); keep(); render(); }), i ? link('Ta bort', () => confirmBox('Ta bort schemaversionen?', `Schemat före ${M.niceDate(p.from)} fortsätter då att gälla. Statistiken räknas om.`, 'Ta bort', () => change(S => S.plans = S.plans.filter(x => x.from !== p.from)))) : '')))) : '',
       printed()
     ];
@@ -396,15 +396,16 @@
   /* ---- inställningar ---- */
   function settingsView() {
     const s = S();
+    const art = w => (w === 'rum' || w === 'barn' ? 'ett ' : 'en ') + w;
     const rename = (list, old, fn, what) => e => {
       const n = M.cleanName(e.target.value);
       if (n === old) return render();
-      if (!n || M.taken(list, n, old)) { render(); return alertBox('Namnet går inte att använda', n ? `Det finns redan en ${what} som heter ${n}.` : 'Namnet får inte vara tomt.'); }
+      if (!n || M.taken(list, n, old)) { render(); return alertBox('Namnet går inte att använda', n ? `Det finns redan ${art(what)} som heter ${n}.` : 'Namnet får inte vara tomt.'); }
       change(S => fn(S, old, n));
     };
     const adder = (label, ph, list, what, fn, extra) => {
       const i = h('input', { type: 'text', placeholder: ph, 'aria-label': label, 'data-k': 'add' + what });
-      return h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const n = M.cleanName(i.value); if (!n) return i.focus(); if (M.taken(list, n)) return alertBox('Finns redan', `Det finns redan en ${what} som heter ${n}.`); change(S => fn(S, n)); } }, i, extra, h('button', { class: 'btn' }, label));
+      return h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const n = M.cleanName(i.value); if (!n) return i.focus(); if (M.taken(list, n)) return alertBox('Finns redan', `Det finns redan ${art(what)} som heter ${n}.`); change(S => fn(S, n)); } }, i, extra, h('button', { class: 'btn' }, label));
     };
     const cat = h('select', { 'aria-label': 'Område' }, M.CATS.map(c => opt(c, c, 'Städning'))), min = h('input', { type: 'number', min: 0, max: 1440, value: 20, 'aria-label': 'Minuter' }), per = h('input', { type: 'checkbox' });
     const groups = M.groups(s), roomCat = g => (s.chores.find(c => c.group === g) || {}).cat;
@@ -413,15 +414,19 @@
       h('section', { class: 'panel' }, h('h2', {}, 'Mapp i Obsidian'),
         h('p', {}, St.supported ? 'Appen sparar allt som markdownfiler i mappen du väljer, och läser in det du ändrar där. Välj mappen data i Familjesysslor, inte hela valvet.' : 'Den här webbläsaren kan inte skriva i mappar. Öppna appen i Chrome eller Edge.'),
         St.supported ? h('div', { class: 'row' }, St.folder ? h('strong', {}, `Vald mapp: ${St.folder}`) : '', btn(St.folder ? 'Byt mapp' : 'Välj mapp', guard(St.pick), St.folder ? '' : 'main'), St.status === 'ok' ? btn('Läs in igen', () => St.sync()) : '') : ''),
-      h('section', { class: 'panel' }, h('h2', {}, 'Personer'),
+      h('section', { class: 'panel' }, h('h2', {}, 'Vuxna'),
         s.people.map(p => h('div', { class: 'row ' + color(p) }, h('i', { class: 'dot' }), h('input', { type: 'text', value: p, 'aria-label': 'Namn', 'data-k': 'p' + p, onchange: rename(s.people, p, M.renamePerson, 'person') }), s.people.length > 1 && !M.personUsed(s, p) ? link('Ta bort', () => change(S => S.people = S.people.filter(x => x !== p))) : '')),
-        s.people.length < 6 ? adder('Lägg till person', 'Namn', s.people, 'person', (S, n) => S.people.push(n)) : ''),
+        s.people.length < 6 ? adder('Lägg till vuxen', 'Namn', s.people, 'person', (S, n) => S.people.push(n)) : ''),
+      h('section', { class: 'panel' }, h('h2', {}, 'Barn'), h('p', { class: 'soft' }, 'Varje barn får en egen rad för nattning längst ner i schemat, där du väljer vem som nattar vilken dag.'),
+        s.kids.map(k => h('div', { class: 'row' }, h('input', { type: 'text', value: k, 'aria-label': 'Barnets namn', 'data-k': 'b' + k, onchange: rename([...s.kids, ...s.chores.filter(c => c.name.startsWith('Natta ')).map(c => c.name.slice(6)).filter(n => !s.kids.includes(n))], k, M.renameKid, 'barn') }),
+          link('Ta bort', () => confirmBox(`Ta bort ${k}?`, 'Nattningen försvinner ur schemat från och med i dag. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => M.removeKid(S, k, M.todayISO())))))),
+        adder('Lägg till barn', 'Barnets namn', s.kids, 'barn', M.addKid)),
       h('section', { class: 'panel' }, h('h2', {}, 'Sysslor i schemat'), h('p', { class: 'soft' }, 'Minuterna är ungefärliga förslag. Ändrar du dem räknas även tidigare veckor om.'),
         h('table', { class: 'edit' }, h('thead', {}, h('tr', {}, ['Syssla', 'Område', 'Minuter'].map(t => h('th', { scope: 'col' }, t)), h('td', {}))), h('tbody', {}, act.map(c => h('tr', {},
-          h('td', {}, c.group ? c.name : h('input', { type: 'text', value: c.name, 'aria-label': 'Syssla', 'data-k': 'c' + c.name, onchange: rename([...s.chores.map(x => x.name), ...groups], c.name, M.renameChore, 'syssla') })),
+          h('td', {}, c.group || M.kidOf(s, c.name) ? c.name : h('input', { type: 'text', value: c.name, 'aria-label': 'Syssla', 'data-k': 'c' + c.name, onchange: rename([...s.chores.map(x => x.name), ...groups], c.name, M.renameChore, 'syssla') })),
           h('td', {}, h('select', { 'aria-label': `Område för ${c.name}`, 'data-k': 'k' + c.name, onchange: e => change(() => c.cat = e.target.value) }, M.CATS.map(k => opt(k, k, c.cat)))),
           h('td', {}, h('input', { type: 'number', min: 0, max: 1440, value: c.min, 'aria-label': `Minuter för ${c.name}`, 'data-k': 'm' + c.name, onchange: e => change(() => c.min = Math.min(1440, Math.max(0, Math.round(+e.target.value || 0)))) })),
-          h('td', {}, link('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Sysslan försvinner ur schemat från och med i dag. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => M.removeChore(S, c.name, M.todayISO()))))))))),
+          h('td', {}, M.kidOf(s, c.name) ? '' : link('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Sysslan försvinner ur schemat från och med i dag. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => M.removeChore(S, c.name, M.todayISO()))))))))),
         adder('Lägg till syssla', 'Till exempel Vattna blommor', [...act.map(c => c.name), ...groups], 'syssla', (S, n) => {
           if (per.checked) { for (const r of S.rooms) M.addRoomChore(S, n, r, currentFrom(), cat.value, Math.max(0, Math.round(+min.value || 0))); return; }
           const old = S.chores.find(c => c.name.toLowerCase() === n.toLowerCase()), v = { cat: cat.value, min: Math.max(0, Math.round(+min.value || 0)), off: false };

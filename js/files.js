@@ -16,6 +16,7 @@
 
   function homeFile(S) {
     return front([['typ', 'familjesysslor'], ['version', S.v]]) + `\n# Familj och sysslor\n\n## Personer\n\n` + table(['Namn'], S.people.map(p => [p])) +
+      `\n\n## Barn\n\n` + table(['Barn'], S.kids.map(k => [k])) +
       `\n\n## Platser\n\n` + table(['Plats'], S.places.map(p => [p])) +
       `\n\n## Rum\n\n` + table(['Rum'], S.rooms.map(r => [r])) +
       `\n\n## Sysslor\n\n` + table(['Syssla', 'Område', 'Minuter', 'Status', 'Rum'], S.chores.map(c => [c.name, c.cat, c.min, c.off ? 'borttagen' : 'aktiv', c.room || ''])) +
@@ -99,11 +100,12 @@
     return rows.slice(2);
   }
   function parse(files) {
-    const bad = [], S = { people: [], places: [], rooms: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [] };
+    const bad = [], S = { people: [], kids: [], places: [], rooms: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [] };
     if (!files[HOME]) return { S: null, bad: [`Filen ”${HOME}” saknas.`] };
     const { o: meta, body: home } = readFront(files[HOME]);
     S.v = +meta.version || 1;
     S.people = readTable(section(home, 'Personer')).map(r => r[0]).filter(Boolean);
+    S.kids = readTable(section(home, 'Barn')).map(r => r[0]).filter(Boolean);
     S.places = readTable(section(home, 'Platser')).map(r => r[0]).filter(Boolean);
     S.rooms = readTable(section(home, 'Rum')).map(r => r[0]).filter(Boolean);
     for (const [name, cat, min, st, room] of readTable(section(home, 'Sysslor'))) {
