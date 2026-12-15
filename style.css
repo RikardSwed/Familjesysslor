@@ -100,7 +100,11 @@ label.row { cursor: pointer; }
 .today ul { margin: 0; padding: 0; list-style: none; }
 
 /* pensel */
-.brush { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: .75rem 0; display: grid; gap: .6rem; }
+.brush { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: .75rem 0 0; display: grid; gap: .6rem; }
+.brush > * { min-width: 0; }
+.daybar { overflow: hidden; background: var(--cloth); border: 1px solid var(--thread); margin-top: .3rem; }
+.draw .cell { scroll-margin: 14rem 0 1rem; }
+@media screen { .clothwrap.draw { margin-top: -1.5rem; border-top: 0; } .draw thead { display: none; } }
 .brush .lbl { min-width: 7rem; }
 .fill { font-size: .82rem; padding: 0 .2rem 0 0; }
 .names { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }

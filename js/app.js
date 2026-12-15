@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
-  const APP_VERSION = '0.3'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
+  const APP_VERSION = '0.3.1'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
   const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
@@ -90,7 +90,7 @@
     drawTop();
     $('main').className = 'on-' + (S() ? ui.tab : 'start');
     $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
-    const w2 = document.querySelector('.clothwrap'); if (w2) w2.scrollLeft = sx;
+    const w2 = document.querySelector('.clothwrap'); if (w2) { w2.scrollLeft = sx; followDays(w2); }
     if (k && !$('dlg').open) { const el = [...document.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (el) el.focus({ preventScroll: true }); }
   }
 
@@ -128,6 +128,10 @@
 
   /* ---- väven ---- */
   function bits(who, dimFor) { return who.map(p => h('span', { class: 'bit ' + color(p) }, h('span', {}, p))); }
+  /* Grundschemats dagar ligger i den fasta delen ovanför och följer med när schemat skrollas i sidled. */
+  const cols = heads => h('colgroup', {}, h('col', { class: 'first' }), heads.map(() => h('col', {})));
+  const dayBar = heads => h('div', { class: 'daybar', 'aria-hidden': 'true' }, h('table', { class: 'cloth' }, cols(heads), h('thead', {}, h('tr', {}, h('td', {}), heads))));
+  const followDays = wrap => { const b = document.querySelector('.daybar'); if (b) b.scrollLeft = wrap.scrollLeft; };
   function cloth(heads, rows, cellFn, rowHead, cls) {
     const body = [];
     for (const cat of M.CATS) {
@@ -135,8 +139,8 @@
       body.push(h('tr', { class: 'cat' }, h('th', { colspan: 8, scope: 'rowgroup' }, cat)));
       for (const c of r) body.push(h('tr', {}, h('th', { scope: 'row' }, rowHead(c)), heads.map((_, i) => h('td', {}, cellFn(c, i)))));
     }
-    return h('div', { class: 'clothwrap ' + (cls || '') }, h('table', { class: 'cloth', style: { '--rows': body.length } },
-      h('colgroup', {}, h('col', { class: 'first' }), heads.map(() => h('col', {}))),
+    return h('div', { class: 'clothwrap ' + (cls || ''), onscroll: e => followDays(e.currentTarget) }, h('table', { class: 'cloth', style: { '--rows': body.length } },
+      cols(heads),
       h('thead', {}, h('tr', {}, h('td', {}), heads)), h('tbody', {}, body)));
   }
 
@@ -243,7 +247,8 @@
           h('button', { type: 'button', class: 'who cx', 'data-k': 'erase', 'aria-pressed': String(b.erase), onclick: () => set(() => b.erase = !b.erase) }, 'Sudda'),
           h('label', { class: 'row' }, h('input', { type: 'checkbox', 'data-k': 'alt', checked: b.alt, onchange: e => set(() => { b.alt = e.target.checked; b.erase = false; if (b.alt) b.j = s.people.filter(p => !b.u.includes(p)).slice(0, 1); if (b.alt && !b.j.length) b.j = [s.people[0]]; if (!b.alt && !b.u.length) b.u = [s.people[0]]; }) }), 'Olika udda och jämna veckor')),
         b.alt ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Jämna veckor'), whoPick(b.erase ? [] : b.j, v => set(() => { b.erase = false; b.j = v; if (!v.length && !b.u.length) b.j = [s.people[0]]; }), 'bj')) : '',
-        h('div', { class: 'head' }, h('p', { class: 'small soft' }, 'Klicka eller dra över rutorna. Klicka igen för att tömma en ruta.', ui.rooms ? '' : ' En ruta för röjning eller golv gäller alla rum.'), h('div', { class: 'push' }, roomSwitch()))),
+        h('div', { class: 'head' }, h('p', { class: 'small soft' }, 'Klicka eller dra över rutorna. Klicka igen för att tömma en ruta.', ui.rooms ? '' : ' En ruta för röjning eller golv gäller alla rum.'), h('div', { class: 'push' }, roomSwitch())),
+        dayBar(M.DAYS.map(d => h('th', { scope: 'col' }, d)))),
       cloth(M.DAYS.map(d => h('th', { scope: 'col' }, d)), act, (c, i) => {
         const cells = c.names.map(n => cellAt(n, i)), cell = cells[0];
         if (cells.some(x => x !== cell && !eq(x, cell))) {
