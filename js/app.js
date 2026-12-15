@@ -1,0 +1,379 @@
+/* Skärmarna. All text från användaren sätts som text, aldrig som HTML. */
+(function () {
+  'use strict';
+  const M = window.Model, F = window.Files, St = window.Store;
+  const $ = id => document.getElementById(id);
+  const UI = 'familjesysslor.vy';
+  const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
+  let monday = M.monday(M.todayISO()), open = new Set(), lastDay = M.todayISO();
+  const keep = () => localStorage.setItem(UI, JSON.stringify(ui));
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v == null) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'style') for (const [a, b] of Object.entries(v)) el.style.setProperty(a, b);
+      else if (k === 'value' || k === 'checked' || k === 'disabled') el[k] = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+    return el;
+  }
+  const S = () => St.S;
+  const color = p => 'c' + Math.min(S().people.indexOf(p), 5);
+  const names = who => who.length ? who.join(' + ') : 'Ingen';
+  const btn = (text, fn, cls, more) => h('button', { type: 'button', class: 'btn ' + (cls || ''), onclick: fn, ...more }, text);
+  const link = (text, fn, more) => h('button', { type: 'button', class: 'link', onclick: fn, ...more }, text);
+  const seg = (label, opts, cur, fn) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(v === cur), 'data-k': label + v, onclick: () => fn(v) }, t)));
+  const tag = p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), p);
+  const tags = who => who.length ? who.map(tag) : h('span', { class: 'soft' }, 'Ingen vald');
+  const opt = (v, t, cur) => { const o = h('option', { value: v }, t); o.selected = v === cur; return o; };
+  function change(fn) { fn(S()); St.changed(); render(); }
+  /* Ett klick väljer en person. Tillsammans väljer alla, och är ni fler än två kan man sedan välja bort. */
+  function whoPick(who, fn, prefix) {
+    const all = S().people, two = all.length === 2, multi = who.length > 1, pre = prefix || 'w';
+    return h('div', { class: 'row', role: 'group' }, all.map(p => h('button', {
+      type: 'button', class: 'who ' + color(p), 'data-k': pre + p, 'aria-pressed': String(who.includes(p) && !(two && multi)),
+      onclick: () => fn(multi && !two ? M.order(S(), who.includes(p) ? who.filter(x => x !== p) : [...who, p]) : !multi && who.includes(p) ? [] : [p])
+    }, p)), all.length > 1 ? h('button', { type: 'button', class: 'who cx', 'data-k': pre + '+', 'aria-pressed': String(multi), onclick: () => fn(multi ? [] : all.slice()) }, 'Tillsammans') : '');
+  }
+
+  /* ---- ramen ---- */
+  const TABS = [['vecka', 'Veckan'], ['saker', 'Engångssaker'], ['statistik', 'Statistik'], ['schema', 'Grundschema'], ['installningar', 'Inställningar']];
+  function drawTop() {
+    const st = St.status, box = h('div', { class: 'folder' });
+    if (st === 'ok') box.append(`Sparas i mappen ${St.folder}`);
+    else if (st === 'busy') box.append('Läser mappen…');
+    else if (st === 'locked') box.append(btn(`Öppna mappen ${St.folder}`, guard(St.unlock), 'main'));
+    else if (st === 'none' && S()) box.append('Sparas bara i webbläsaren', btn('Välj mapp', guard(St.pick)));
+    else if (st === 'unsupported') box.append('Sparas bara i webbläsaren. Mappar kräver Chrome eller Edge.');
+    $('top').replaceChildren(h('div', { class: 'brand' }, 'Familjesysslor'), S() ? h('nav', { 'aria-label': 'Skärmar' }, TABS.map(([id, t]) => h('button', { type: 'button', 'data-k': 'tab' + id, 'aria-current': ui.tab === id && 'page', onclick: () => { ui.tab = id; keep(); render(); window.scrollTo(0, 0); } }, t))) : '', box);
+    const b = $('banner'), i = St.info || {};
+    if (st === 'conflict') b.replaceChildren(
+      h('div', {}, h('strong', {}, i.paths.length ? 'Samma sak har ändrats både här och i Obsidian.' : 'Något i mappen går inte att läsa.'),
+        h('ul', {}, [...i.paths, ...i.bad].slice(0, 6).map(t => h('li', {}, t))),
+        i.paths.length ? 'Välj vilken version som ska gälla. Den andra skrivs över.' : 'Rätta i Obsidian och försök igen, eller skriv över med det som finns i appen.'),
+      i.paths.length ? btn('Använd Obsidians version', () => St.sync('folder')) : btn('Försök igen', () => St.sync('folder')),
+      S() ? btn('Använd appens version', () => St.sync('app')) : '');
+    else if (st === 'error') b.replaceChildren(h('div', {}, h('strong', {}, 'Det gick inte att spara i mappen. '), `${i.text || ''} Allt finns kvar i webbläsaren.`), btn('Försök igen', () => St.sync()), btn('Välj mapp', guard(St.pick)));
+    else b.replaceChildren();
+  }
+  const guard = fn => () => Promise.resolve(fn()).catch(e => alertBox('Det gick inte', e.message));
+  function render() {
+    const k = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+    const wrap = document.querySelector('.clothwrap'), sx = wrap ? wrap.scrollLeft : 0;
+    drawTop();
+    $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
+    const w2 = document.querySelector('.clothwrap'); if (w2) w2.scrollLeft = sx;
+    if (k && !$('dlg').open) { const el = [...document.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (el) el.focus({ preventScroll: true }); }
+  }
+
+  /* ---- dialog ---- */
+  function dialog(title, build) {
+    const d = $('dlg'), draw = () => d.replaceChildren(h('div', { class: 'form' }, h('h2', {}, title), build(draw, () => d.close())));
+    draw(); if (!d.open) d.showModal();
+  }
+  function alertBox(title, text) { dialog(title, (r, close) => [h('p', {}, text), h('div', { class: 'foot' }, btn('Stäng', close, 'main'))]); }
+  function confirmBox(title, text, yes, fn) { dialog(title, (r, close) => [h('p', {}, text), h('div', { class: 'foot' }, btn(yes, () => { close(); fn(); }, 'main'), btn('Avbryt', close))]); }
+
+  /* ---- första gången ---- */
+  function start() {
+    const a = h('input', { type: 'text', autocomplete: 'off' }), b = h('input', { type: 'text', autocomplete: 'off' });
+    const from = h('input', { type: 'date', value: M.monday(M.todayISO()) }), err = h('p', { class: 'err', role: 'alert' });
+    return h('div', { class: 'start' },
+      h('h1', {}, 'Vem gör vad hemma?'),
+      h('p', {}, 'Lägg ett veckoschema en gång. Sedan räknas det som gjort, och du noterar bara när något blev annorlunda.'),
+      h('form', { class: 'form panel', onsubmit: e => {
+        e.preventDefault();
+        const n = [M.cleanName(a.value), M.cleanName(b.value)];
+        if (!n[0] || !n[1]) return err.textContent = 'Fyll i båda namnen.';
+        if (n[0].toLowerCase() === n[1].toLowerCase()) return err.textContent = 'Namnen måste vara olika.';
+        if (!M.isDate(from.value)) return err.textContent = 'Välj ett datum.';
+        St.S = M.fresh(n, from.value);
+        Object.assign(ui, { tab: 'schema', planFrom: from.value, stamp: M.todayISO(), brush: null }); keep();
+        St.changed(); render();
+      } },
+        h('div', { class: 'pair' }, h('label', {}, 'Ditt namn', a), h('label', {}, 'Den andra vuxnas namn', b)),
+        h('label', {}, 'Räkna från och med', from), err,
+        h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Lägg schemat')),
+        h('p', { class: 'small soft' }, 'Namnen sparas bara på den här datorn.')),
+      St.supported && St.status !== 'locked' ? h('p', {}, 'Har du redan en mapp från appen? ', link('Öppna den', guard(async () => { await St.pick(); if (!S() && St.status === 'ok') alertBox('Mappen är tom', 'Här finns inget schema än. Fyll i namnen, så sparas allt i den här mappen.'); }))) : '');
+  }
+
+  /* ---- väven ---- */
+  function bits(who, dimFor) { return who.map(p => h('span', { class: 'bit ' + color(p) }, h('span', {}, p))); }
+  function cloth(heads, rows, cellFn, rowHead, cls) {
+    const body = [];
+    for (const cat of M.CATS) {
+      const r = rows.filter(c => c.cat === cat); if (!r.length) continue;
+      body.push(h('tr', { class: 'cat' }, h('th', { colspan: 8, scope: 'rowgroup' }, cat)));
+      for (const c of r) body.push(h('tr', {}, h('th', { scope: 'row' }, rowHead(c)), heads.map((_, i) => h('td', {}, cellFn(c, i)))));
+    }
+    return h('div', { class: 'clothwrap ' + (cls || '') }, h('table', { class: 'cloth' },
+      h('colgroup', {}, h('col', { class: 'first' }), heads.map(() => h('col', {}))),
+      h('thead', {}, h('tr', {}, h('td', {}), heads)), h('tbody', {}, body)));
+  }
+
+  /* ---- veckan ---- */
+  function weekView() {
+    const s = S(), today = M.todayISO(), days = [0, 1, 2, 3, 4, 5, 6].map(i => M.addDays(monday, i)), wk = M.week(monday);
+    const used = s.chores.filter(c => !c.off || days.some(d => M.entry(s, d, c.name)));
+    const empty = !s.plans.some(p => Object.keys(p.cells).length);
+    const todays = M.dayEntries(s, today);
+    const tasks = s.tasks.filter(t => (t.done ? t.done >= monday && t.done <= days[6] : t.date && (t.date <= days[6] && (t.date >= monday || monday <= today && today <= days[6])))).sort(byDate);
+    if (ui.who !== 'alla' && !s.people.includes(ui.who)) ui.who = 'alla';
+    return [
+      empty ? h('div', { class: 'empty' }, h('p', {}, 'Schemat är tomt. Fyll i vem som gör vad i Grundschema, så visas veckan här.'), btn('Till Grundschema', () => { ui.tab = 'schema'; keep(); render(); }, 'main')) :
+        h('section', { class: 'form' }, h('h2', {}, `I dag, ${M.DAYS_LONG[M.dow(today)]} ${M.niceDate(today)}`),
+          h('div', { class: 'today' }, s.people.map(p => { const e = todays.filter(x => x.who.includes(p)); return h('div', { class: color(p) }, h('strong', {}, p), e.length ? h('ul', {}, e.map(x => h('li', {}, x.name + (x.who.length > 1 ? ' (tillsammans)' : '')))) : h('p', { class: 'soft' }, 'Inget i schemat')); }))),
+      h('div', { class: 'head' }, h('h1', {}, `Vecka ${wk.w}`), h('span', { class: 'soft' }, `${M.niceDate(monday)} – ${M.niceDate(days[6])} ${days[6].slice(0, 4)}`),
+        h('div', { class: 'row' }, btn('Förra', () => { monday = M.addDays(monday, -7); render(); }, '', { 'data-k': 'prev' }), btn('Nästa', () => { monday = M.addDays(monday, 7); render(); }, '', { 'data-k': 'next' }), monday !== M.monday(today) && btn('Den här veckan', () => { monday = M.monday(today); render(); })),
+        h('div', { class: 'row push' }, seg('Visa', [['alla', 'Alla'], ...s.people.map(p => [p, p])], ui.who, v => { ui.who = v; keep(); render(); }), btn('Ändra hela veckan', () => spanDialog(days)))),
+      cloth(days.map((d, i) => h('th', { scope: 'col', class: d === today && 'now' }, h('button', { type: 'button', 'data-k': 'd' + i, title: 'Ändra hela dagen', onclick: () => spanDialog([d]) }, `${M.DAYS[i]} ${M.shortDate(d)}`))),
+        used, (c, i) => {
+          const d = days[i], e = M.entry(s, d, c.name), label = `${c.name}, ${M.DAYS_LONG[i]}: `;
+          const base = { type: 'button', 'data-k': c.name + i, onclick: () => devDialog(d, c.name) };
+          if (!e) return h('button', { ...base, class: 'cell', 'aria-label': label + 'ingen', title: 'Lägg till' });
+          const note = e.note ? '. ' + e.note : '', dim = ui.who !== 'alla' && !(e.who.length ? e.who : e.plan).includes(ui.who) ? ' dim' : '';
+          if (e.status === 'skipped') return h('button', { ...base, class: 'cell skipped' + dim, 'aria-label': label + 'blev inte av' + note, title: 'Blev inte av' + note }, names(e.plan));
+          const t = names(e.who) + (e.status === 'changed' ? `, enligt planen ${names(e.plan)}` : e.status === 'extra' ? ', utöver planen' : '');
+          const mark = e.status === 'plan' && (e.note || e.ownMin != null) ? 'changed' : e.status;
+          return h('button', { ...base, class: 'cell ' + mark + dim, 'aria-label': label + t + note, title: t + note }, bits(e.who));
+        }, c => c.name),
+      h('div', { class: 'legend small soft' }, h('span', {}, 'Klicka på en ruta när något blev annorlunda.'), h('span', {}, h('i', { class: 'mark' }), 'Ändrat mot planen'), h('span', {}, h('i', { class: 'mark skip' }), 'Blev inte av')),
+      tasks.length ? h('section', { class: 'form' }, h('h2', {}, 'Engångssaker den här veckan'), taskList(tasks)) : ''
+    ];
+  }
+  function devDialog(d, name) {
+    const s = S(), e = M.entry(s, d, name), plan = M.plannedWho(s, d, name);
+    let who = e ? e.who.slice() : [], skip = !!e && e.status === 'skipped', min = e ? e.min : M.chore(s, name).min, note = e ? e.note : '', msg = '';
+    dialog(`${name}, ${M.DAYS_LONG[M.dow(d)]} ${M.niceDate(d)}`, (redraw, close) => [
+      h('p', { class: 'soft' }, plan.length ? `Enligt planen: ${names(plan)}` : 'Finns inte i planen den här dagen.'),
+      h('div', { class: 'field' }, 'Vem gjorde det?', h('div', { class: 'row' }, whoPick(skip ? [] : who, v => { who = v; skip = false; redraw(); }, 'dv'),
+        plan.length ? h('button', { type: 'button', class: 'who cx', 'aria-pressed': String(skip), onclick: () => { skip = !skip; who = skip ? [] : plan.slice(); redraw(); } }, 'Blev inte av') : '')),
+      h('div', { class: 'pair' }, h('label', {}, 'Minuter', h('input', { type: 'number', min: 0, max: 1440, value: min, disabled: skip, oninput: x => min = x.target.value })), h('label', {}, 'Notering', h('input', { type: 'text', value: note, maxlength: 200, oninput: x => note = x.target.value }))),
+      h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn('Spara', () => {
+        if (plan.length && !who.length && !skip) { msg = 'Välj vem som gjorde det, eller Blev inte av.'; return redraw(); }
+        const std = M.chore(s, name).min, m = min === '' || isNaN(+min) ? std : Math.max(0, Math.round(+min));
+        close(); change(S => M.setDev(S, d, name, { who: skip ? [] : who, min: skip || !who.length || m === std ? null : m, note: !who.length && !plan.length ? '' : note.trim() }));
+      }, 'main'), btn('Avbryt', close), S().dev[d] && S().dev[d][name] ? btn(plan.length ? 'Tillbaka till planen' : 'Ta bort', () => { close(); change(S => M.setDev(S, d, name, null)); }, 'push') : '')
+    ]);
+  }
+  function spanDialog(days) {
+    const one = days.length === 1, what = one ? 'dagen' : 'veckan';
+    const all = (who) => change(S => { for (const d of days) for (const c of S.chores) if (M.plannedWho(S, d, c.name).length) M.setDev(S, d, c.name, who && { who, min: null, note: '' }); else if (!who) M.setDev(S, d, c.name, null); });
+    dialog(one ? `${M.DAYS_LONG[M.dow(days[0])]} ${M.niceDate(days[0])}`.replace(/^./, x => x.toUpperCase()) : `Vecka ${M.week(days[0]).w}`, (r, close) => [
+      h('p', {}, `Ändra allt som står i planen för hela ${what}, till exempel vid sjukdom, resa eller lov.`),
+      h('div', { class: 'row' }, S().people.map(p => h('button', { type: 'button', class: 'who ' + color(p), onclick: () => { close(); all([p]); } }, `${p} gör allt`))),
+      h('div', { class: 'row' }, btn('Inget blir av', () => { close(); all([]); }), btn('Tillbaka till planen', () => { close(); all(null); })),
+      h('div', { class: 'foot' }, btn('Avbryt', close))
+    ]);
+  }
+
+  /* ---- grundschemat ---- */
+  function currentFrom() {
+    const t = M.todayISO();
+    if (ui.stamp !== t || !M.isDate(ui.planFrom)) { ui.planFrom = t; ui.stamp = t; keep(); }
+    return ui.planFrom;
+  }
+  function brush() {
+    const ok = b => b && [...b.u, ...b.j].every(p => S().people.includes(p));
+    if (!ok(ui.brush)) ui.brush = { u: [S().people[0]], j: [S().people[0]], alt: false, erase: false };
+    return ui.brush;
+  }
+  function planView() {
+    const s = S(), from = currentFrom(), plan = M.planAt(s, from) || { cells: {} }, b = brush();
+    const next = s.plans.find(p => p.from > from), act = s.chores.filter(c => !c.off);
+    const paint = () => b.erase ? null : { u: b.u, j: b.alt ? b.j : b.u };
+    const eq = (x, y) => !!x && !!y && M.same(x.u, y.u) && M.same(x.j, y.j);
+    const cellAt = (c, i) => plan.cells[c.name] && plan.cells[c.name][i];
+    const put = (c, days, cell) => change(S => { const p = M.planFrom(S, from); for (const i of days) M.setCell(p, c.name, i, cell); });
+    const set = fn => { fn(); keep(); render(); };
+    const t = M.totals(s, M.typicalWeek(s, plan));
+    return [
+      h('div', { class: 'head' }, h('h1', {}, 'Grundschema'), h('label', { class: 'row push' }, 'Ändringar gäller från och med', h('input', { type: 'date', value: from, 'data-k': 'from', onchange: e => { if (M.isDate(e.target.value)) { ui.planFrom = e.target.value; ui.stamp = M.todayISO(); keep(); render(); } } }))),
+      h('p', { class: 'soft' }, `Det som gällde före ${M.niceDate(from)} påverkas inte.` + (next ? ` Ett annat schema tar över ${M.niceDate(next.from)} ${next.from.slice(0, 4)}.` : '')),
+      h('div', { class: 'brush' },
+        h('div', { class: 'row' }, h('span', { class: 'lbl' }, b.alt ? 'Udda veckor' : 'Fyll i med'), whoPick(b.erase ? [] : b.u, v => set(() => { b.erase = false; b.u = v; if (!v.length && !(b.alt && b.j.length)) b.u = [s.people[0]]; }), 'bu'),
+          h('button', { type: 'button', class: 'who cx', 'data-k': 'erase', 'aria-pressed': String(b.erase), onclick: () => set(() => b.erase = !b.erase) }, 'Sudda'),
+          h('label', { class: 'row' }, h('input', { type: 'checkbox', 'data-k': 'alt', checked: b.alt, onchange: e => set(() => { b.alt = e.target.checked; b.erase = false; if (b.alt) b.j = s.people.filter(p => !b.u.includes(p)).slice(0, 1); if (b.alt && !b.j.length) b.j = [s.people[0]]; if (!b.alt && !b.u.length) b.u = [s.people[0]]; }) }), 'Olika udda och jämna veckor')),
+        b.alt ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Jämna veckor'), whoPick(b.erase ? [] : b.j, v => set(() => { b.erase = false; b.j = v; if (!v.length && !b.u.length) b.j = [s.people[0]]; }), 'bj')) : '',
+        h('p', { class: 'small soft' }, 'Klicka eller dra över rutorna. Klicka igen för att tömma en ruta.')),
+      cloth(M.DAYS.map(d => h('th', { scope: 'col' }, d)), act, (c, i) => {
+        const cell = cellAt(c, i), split = cell && !M.same(cell.u, cell.j);
+        const label = !cell ? 'ingen' : split ? `udda veckor ${names(cell.u)}, jämna veckor ${names(cell.j)}` : names(cell.u);
+        const lane = who => h('span', { class: 'lane' }, who.length ? bits(who) : h('span', { class: 'gap' }));
+        return h('button', { type: 'button', class: 'cell' + (split ? ' alt' : ''), 'data-k': c.name + i, 'data-c': c.name, 'data-i': i, 'aria-label': `${c.name}, ${M.DAYS_LONG[i]}: ${label}`, title: label,
+          onpointerdown: e => { if (e.button) return; drag = { cell: eq(cell, paint()) ? null : paint(), seen: new Set() }; e.target.releasePointerCapture && e.target.closest('.cell').hasPointerCapture(e.pointerId) && e.target.closest('.cell').releasePointerCapture(e.pointerId); dragTo(c.name, i); },
+          onclick: e => { if (!e.detail) put(c, [i], eq(cell, paint()) ? null : paint()); } },
+          !cell ? '' : split ? [lane(cell.u), lane(cell.j)] : bits(cell.u));
+      }, c => h('div', { class: 'names' }, h('span', {}, c.name), h('button', { type: 'button', class: 'link fill', 'data-k': 'all' + c.name, 'aria-label': `Alla dagar: ${c.name}`, onclick: () => put(c, [0, 1, 2, 3, 4, 5, 6], paint()) }, 'alla')), 'draw'),
+      h('div', { class: 'head' }, h('div', { class: 'sum' }, h('strong', {}, 'En vanlig vecka'), s.people.map(p => h('span', { class: 'tag ' + color(p) }, h('i', { class: 'dot' }), `${p}: ${M.dur(t.people[p].min)}, ${M.num(t.people[p].n)} sysslor`))), h('div', { class: 'push' }, link('Lägg till eller ändra sysslor', () => { ui.tab = 'installningar'; keep(); render(); }))),
+      s.plans.length > 1 ? h('section', { class: 'form' }, h('h2', {}, 'Schemaversioner'), h('ul', { class: 'list' }, s.plans.map((p, i) => h('li', {}, h('span', { class: 'grow' }, `Från ${M.niceDate(p.from)} ${p.from.slice(0, 4)}`), link('Visa', () => { ui.planFrom = p.from; ui.stamp = M.todayISO(); keep(); render(); }), i ? link('Ta bort', () => confirmBox('Ta bort schemaversionen?', `Schemat före ${M.niceDate(p.from)} fortsätter då att gälla. Statistiken räknas om.`, 'Ta bort', () => change(S => S.plans = S.plans.filter(x => x.from !== p.from)))) : '')))) : ''
+    ];
+  }
+  let drag = null;
+  function dragTo(name, i) {
+    const k = name + '\n' + i; if (!drag || drag.seen.has(k)) return;
+    drag.seen.add(k); const cell = drag.cell;
+    change(S => M.setCell(M.planFrom(S, currentFrom()), name, i, cell));
+  }
+  document.addEventListener('pointermove', e => { if (!drag) return; const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest('.draw .cell'); if (c) dragTo(c.dataset.c, +c.dataset.i); });
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => drag = null);
+
+  /* ---- engångssaker ---- */
+  const byDate = (a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1;
+  function taskList(list) {
+    const today = M.todayISO();
+    return h('ul', { class: 'list' }, list.map(t => h('li', {},
+      h('input', { type: 'checkbox', checked: !!t.done, 'data-k': 't' + t.file, 'aria-label': `Klar: ${t.title}`, onchange: e => {
+        if (!e.target.checked) return change(() => t.done = '');
+        if (!t.who.length || t.min == null) { e.target.checked = false; return taskDialog(t, true); }
+        change(() => t.done = today);
+      } }),
+      h('div', { class: 'grow' }, h('button', { type: 'button', class: 'title', onclick: () => taskDialog(t) }, t.title),
+        h('div', { class: 'small soft' }, [t.kind, S().places.length > 1 && t.place, t.min != null && M.dur(t.min)].filter(Boolean).join(', '))),
+      t.done ? h('span', { class: 'small soft' }, `Klar ${M.niceDate(t.done)}`) : t.date ? h('span', { class: 'small ' + (t.date < today ? 'late' : 'soft') }, (t.date < today ? 'Skulle varit klar ' : '') + M.niceDate(t.date) + (t.date.slice(0, 4) !== today.slice(0, 4) ? ' ' + t.date.slice(0, 4) : '')) : h('span', { class: 'small soft' }, 'Inget datum'),
+      h('div', { class: 'row small' }, tags(t.who)))));
+  }
+  function tasksView() {
+    const s = S(); if (ui.place !== 'alla' && !s.places.includes(ui.place)) ui.place = 'alla';
+    const list = s.tasks.filter(t => ui.place === 'alla' || t.place === ui.place), todo = list.filter(t => !t.done).sort(byDate), done = list.filter(t => t.done).sort((a, b) => a.done < b.done ? 1 : -1);
+    return [
+      h('div', { class: 'head' }, h('h1', {}, 'Engångssaker'), btn('Lägg till', () => taskDialog(null), 'main'), s.places.length > 1 ? h('div', { class: 'push' }, seg('Plats', [['alla', 'Alla platser'], ...s.places.map(p => [p, p])], ui.place, v => { ui.place = v; keep(); render(); })) : ''),
+      h('p', { class: 'soft' }, 'Det som inte går på schema. Räknas i statistiken när du har bockat av det.'),
+      todo.length ? taskList(todo) : h('div', { class: 'empty' }, h('p', {}, 'Inget att göra just nu. Lägg till sådant som besiktning, barnkläder, presenter eller ett kalas att planera.')),
+      done.length ? h('section', { class: 'form' }, h('h2', {}, 'Klart'), taskList(done)) : ''
+    ];
+  }
+  function taskDialog(t, finish) {
+    const s = S(), today = M.todayISO();
+    const v = t ? { ...t } : { title: '', who: [], date: '', done: '', min: 30, kind: 'Övrigt', place: ui.place !== 'alla' ? ui.place : s.places[0], text: '', rest: [] };
+    if (finish) { v.done = today; if (v.min == null) v.min = 30; }
+    const kinds = [...new Set([...M.KINDS, v.kind])], places = [...new Set([...s.places, v.place])];
+    let msg = finish ? 'Välj vem som gjorde det, så räknas det rätt.' : '';
+    dialog(t ? 'Ändra engångssak' : 'Ny engångssak', (redraw, close) => [
+      h('label', {}, 'Vad ska göras?', h('input', { type: 'text', value: v.title, maxlength: 120, oninput: e => v.title = e.target.value })),
+      h('div', { class: 'field' }, v.done ? 'Vem gjorde det?' : 'Vem tar det?', whoPick(v.who, w => { v.who = w; redraw(); }, 'tw')),
+      h('div', { class: 'pair' },
+        h('label', {}, 'Slag', h('select', { onchange: e => v.kind = e.target.value }, kinds.map(k => opt(k, k, v.kind)))),
+        h('label', {}, 'Plats', h('select', { onchange: e => v.place = e.target.value }, places.map(k => opt(k, k, v.place)))),
+        h('label', {}, 'Senast', h('input', { type: 'date', value: v.date, onchange: e => v.date = e.target.value })),
+        h('label', {}, 'Minuter totalt', h('input', { type: 'number', min: 0, max: 10000, value: v.min == null ? '' : v.min, oninput: e => v.min = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)) }))),
+      h('label', {}, 'Anteckningar', h('textarea', { rows: 3, value: v.text, oninput: e => v.text = e.target.value })),
+      h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!v.done, onchange: e => { v.done = e.target.checked ? today : ''; redraw(); } }), 'Klar'), v.done ? h('input', { type: 'date', value: v.done, 'aria-label': 'Klar den', onchange: e => { if (e.target.value) v.done = e.target.value; } }) : ''),
+      h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn('Spara', () => {
+        v.title = v.title.replace(/\s+/g, ' ').trim();
+        if (!v.title) { msg = 'Skriv vad som ska göras.'; return redraw(); }
+        if (v.done && !v.who.length) { msg = 'Välj vem som gjorde det.'; return redraw(); }
+        close(); change(S => {
+          const old = t && S.tasks.find(x => x.file === t.file);
+          v.file = old && old.title === v.title ? old.file : F.taskFileName(S, v.title, old);
+          if (old) S.tasks[S.tasks.indexOf(old)] = v; else S.tasks.push(v);
+        });
+      }, 'main'), btn('Avbryt', close), t ? btn('Ta bort', () => confirmBox('Ta bort engångssaken?', `”${t.title}” försvinner ur listan och statistiken, och filen i mappen raderas.`, 'Ta bort', () => change(S => S.tasks = S.tasks.filter(x => x.file !== t.file))), 'push') : '')
+    ]);
+  }
+
+  /* ---- statistik ---- */
+  function statsView() {
+    const s = S(), today = M.todayISO(), first = [...(s.plans[0] ? [s.plans[0].from] : []), ...Object.keys(s.dev), ...s.tasks.filter(t => t.done).map(t => t.done)].sort()[0] || today;
+    const P = { plan: 'En vanlig vecka', vecka: 'Den här veckan', manad: 'Den här månaden', fyra: 'Senaste fyra veckorna', allt: 'Sedan start', eget: 'Egen period' };
+    if (!P[ui.period]) ui.period = 'plan';
+    let from = { vecka: M.monday(today), manad: today.slice(0, 8) + '01', fyra: M.addDays(today, -27), allt: first }[ui.period], to = today;
+    if (ui.period === 'eget') { if (!M.isDate(ui.from)) ui.from = first; if (!M.isDate(ui.to)) ui.to = today; from = ui.from; to = ui.to; }
+    if (to > today) to = today;
+    const typical = ui.period === 'plan';
+    let list = typical ? M.typicalWeek(s, M.planAt(s, ui.stamp === today && ui.planFrom > today ? ui.planFrom : today) || s.plans[0]) : from <= to ? M.entries(s, from, to) : [];
+    if (!typical && ui.scope !== 'allt') list = list.filter(e => e.type === (ui.scope === 'vardag' ? 'chore' : 'task'));
+    if (ui.view !== 'alla' && !s.people.includes(ui.view)) ui.view = 'alla';
+    const t = M.totals(s, list), unit = ui.unit, people = ui.view === 'alla' ? s.people : [ui.view];
+    const rows = [...t.rows.values()].filter(r => people.some(p => r.people[p].n));
+    const show = { min: unit !== 'antal', n: unit !== 'tid' };
+    const up = f => { f(); keep(); render(); };
+    const gone = [[t.changed, 'bytte person'], [t.extra, 'gjordes utöver planen'], [t.skipped, 'blev inte av']].filter(x => x[0]).map(x => `${x[0]} ${x[1]}`).join(', ');
+    return [
+      h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('select', { 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
+        ui.period === 'eget' ? h('div', { class: 'row' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
+        h('div', { class: 'row push' }, seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)))),
+      h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. Planen räknas som gjord om inget annat är noterat.`),
+        typical ? '' : h('div', { class: 'push' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], ui.scope, v => up(() => ui.scope = v)))),
+      !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : 'Det finns inget att räkna för det här urvalet.')) : [
+        h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
+        h('section', { class: 'panel' }, balance(s, rows, people, show, typical))
+      ]
+    ].flat();
+  }
+  function splitBar(t, k, title, fmt) {
+    const ps = S().people, sum = ps.reduce((a, p) => a + t.people[p][k], 0) || 1, vals = ps.map(p => t.people[p][k]);
+    const diff = Math.max(...vals) - Math.min(...vals);
+    return h('div', {}, h('h2', {}, title), h('div', { class: 'split' },
+      h('div', { class: 'ends' }, ps.map(p => h('div', { class: color(p) }, h('span', { class: 'tag' }, h('i', { class: 'dot' }), p), h('br'), h('b', {}, fmt(t.people[p][k])), h('span', { class: 'soft' }, ` ${Math.round(100 * t.people[p][k] / sum)} %`)))),
+      h('div', { class: 'bar', 'aria-hidden': 'true' }, ps.filter(p => t.people[p][k]).map(p => h('i', { class: color(p), title: `${p}: ${fmt(t.people[p][k])}`, style: { flex: t.people[p][k] + ' 1 0' } }))),
+      h('p', { class: 'small soft' }, ps.length > 1 ? (diff < .05 ? 'Lika fördelat' : `Skillnad: ${fmt(diff)}`) : '')));
+  }
+  function balance(s, rows, people, show, typical) {
+    const fly = people.length === 2, max = k => Math.max(...rows.flatMap(r => people.map(p => r.people[p][k]))) || 1, mm = max('min'), mn = max('n');
+    const bars = (r, p) => [show.min && ['min', mm, M.dur, ''], show.n && ['n', mn, M.num, ' n']].filter(Boolean).map(([k, m, f, c]) => {
+      const v = r.people[p][k], txt = f(v) + (k === 'n' && show.min ? ' ggr' : '');
+      return h('div', { class: 'b' + c, title: `${p}, ${r.name}: ${txt}` }, v ? h('i', { style: { width: `calc((100% - 5.5rem) * ${v / m})` } }) : '', h('span', { class: v ? '' : 'soft' }, v ? txt : '–'));
+    });
+    const cell = (r, p, cls) => h('td', { class: color(p) + ' ' + (cls || '') }, bars(r, p));
+    const line = r => {
+      const isOpen = open.has(r.key);
+      const name = h('th', { scope: 'row', class: 'mid' }, h('button', { type: 'button', 'data-k': 'r' + r.key, 'aria-expanded': String(isOpen), title: 'Visa tillfällen', onclick: () => { isOpen ? open.delete(r.key) : open.add(r.key); render(); } }, r.name));
+      const det = isOpen && h('tr', {}, h('td', { colspan: people.length + 1 }, h('ul', { class: 'detail small' }, r.list.filter(e => people.some(p => e.who.includes(p))).map(e => h('li', {}, typical ? `${M.DAYS_LONG[e.day]}${e.parity ? ', ' + e.parity : ''}: ${names(e.who)}` : `${M.DAYS[M.dow(e.date)]} ${M.shortDate(e.date)}: ${names(e.who)}, ${M.dur(e.min)}${e.note ? ', ' + e.note : ''}`)))));
+      return [h('tr', {}, fly ? [cell(r, people[0], 'left'), name, cell(r, people[1])] : [name, people.map(p => cell(r, p))]), det];
+    };
+    const groups = [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')]].filter(g => g[1].length);
+    const weight = r => people.reduce((a, p) => a + r.people[p][show.min ? 'min' : 'n'], 0);
+    const hp = (p, c) => h('th', { scope: 'col', class: c }, tag(p)), hs = h('th', { scope: 'col', class: 'mid' }, 'Syssla');
+    return h('table', { class: 'bal' + (fly ? ' fly' : '') }, h('thead', {}, h('tr', {}, fly ? [hp(people[0], 'left'), hs, hp(people[1])] : [hs, people.map(p => hp(p))])),
+      h('tbody', {}, groups.map(([c, rs]) => [h('tr', { class: 'cat' }, h('th', { colspan: people.length + 1, scope: 'rowgroup' }, c)), rs.sort((a, b) => weight(b) - weight(a)).map(line)])));
+  }
+
+  /* ---- inställningar ---- */
+  function settingsView() {
+    const s = S();
+    const rename = (list, old, fn, what) => e => {
+      const n = M.cleanName(e.target.value);
+      if (n === old) return render();
+      if (!n || M.taken(list, n, old)) { render(); return alertBox('Namnet går inte att använda', n ? `Det finns redan en ${what} som heter ${n}.` : 'Namnet får inte vara tomt.'); }
+      change(S => fn(S, old, n));
+    };
+    const adder = (label, ph, list, what, fn, extra) => {
+      const i = h('input', { type: 'text', placeholder: ph, 'aria-label': label, 'data-k': 'add' + what });
+      return h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const n = M.cleanName(i.value); if (!n) return i.focus(); if (M.taken(list, n)) return alertBox('Finns redan', `Det finns redan en ${what} som heter ${n}.`); change(S => fn(S, n)); } }, i, extra, h('button', { class: 'btn' }, label));
+    };
+    const cat = h('select', { 'aria-label': 'Område' }, M.CATS.map(c => opt(c, c, 'Städning'))), min = h('input', { type: 'number', min: 0, max: 1440, value: 20, 'aria-label': 'Minuter' });
+    const act = s.chores.filter(c => !c.off);
+    return [h('h1', {}, 'Inställningar'), h('div', { class: 'settings' },
+      h('section', { class: 'panel' }, h('h2', {}, 'Mapp i Obsidian'),
+        h('p', {}, St.supported ? 'Appen sparar allt som markdownfiler i mappen du väljer, och läser in det du ändrar där. Välj mappen data i Familjesysslor, inte hela valvet.' : 'Den här webbläsaren kan inte skriva i mappar. Öppna appen i Chrome eller Edge.'),
+        St.supported ? h('div', { class: 'row' }, St.folder ? h('strong', {}, `Vald mapp: ${St.folder}`) : '', btn(St.folder ? 'Byt mapp' : 'Välj mapp', guard(St.pick), St.folder ? '' : 'main'), St.status === 'ok' ? btn('Läs in igen', () => St.sync()) : '') : ''),
+      h('section', { class: 'panel' }, h('h2', {}, 'Personer'),
+        s.people.map(p => h('div', { class: 'row ' + color(p) }, h('i', { class: 'dot' }), h('input', { type: 'text', value: p, 'aria-label': 'Namn', 'data-k': 'p' + p, onchange: rename(s.people, p, M.renamePerson, 'person') }), s.people.length > 1 && !M.personUsed(s, p) ? link('Ta bort', () => change(S => S.people = S.people.filter(x => x !== p))) : '')),
+        s.people.length < 6 ? adder('Lägg till person', 'Namn', s.people, 'person', (S, n) => S.people.push(n)) : ''),
+      h('section', { class: 'panel' }, h('h2', {}, 'Sysslor i schemat'), h('p', { class: 'soft' }, 'Minuterna är ungefärliga förslag. Ändrar du dem räknas även tidigare veckor om.'),
+        h('table', { class: 'edit' }, h('thead', {}, h('tr', {}, ['Syssla', 'Område', 'Minuter'].map(t => h('th', { scope: 'col' }, t)), h('td', {}))), h('tbody', {}, act.map(c => h('tr', {},
+          h('td', {}, h('input', { type: 'text', value: c.name, 'aria-label': 'Syssla', 'data-k': 'c' + c.name, onchange: rename(s.chores.map(x => x.name), c.name, M.renameChore, 'syssla') })),
+          h('td', {}, h('select', { 'aria-label': `Område för ${c.name}`, 'data-k': 'k' + c.name, onchange: e => change(() => c.cat = e.target.value) }, M.CATS.map(k => opt(k, k, c.cat)))),
+          h('td', {}, h('input', { type: 'number', min: 0, max: 1440, value: c.min, 'aria-label': `Minuter för ${c.name}`, 'data-k': 'm' + c.name, onchange: e => change(() => c.min = Math.min(1440, Math.max(0, Math.round(+e.target.value || 0)))) })),
+          h('td', {}, link('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Sysslan försvinner ur schemat från och med i dag. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => M.removeChore(S, c.name, M.todayISO()))))))))),
+        adder('Lägg till syssla', 'Till exempel Vattna blommor', act.map(c => c.name), 'syssla', (S, n) => {
+          const old = S.chores.find(c => c.name.toLowerCase() === n.toLowerCase()), v = { cat: cat.value, min: Math.max(0, Math.round(+min.value || 0)), off: false };
+          if (old) Object.assign(old, v); else S.chores.push({ name: n, ...v });
+        }, [cat, min])),
+      h('section', { class: 'panel' }, h('h2', {}, 'Platser'), h('p', { class: 'soft' }, 'Används för engångssaker, till exempel om ni har ett andra hus att ta hand om.'),
+        s.places.map(p => h('div', { class: 'row' }, h('input', { type: 'text', value: p, 'aria-label': 'Plats', 'data-k': 'l' + p, onchange: rename(s.places, p, (S, a, b) => { S.places = S.places.map(x => x === a ? b : x); S.tasks.forEach(t => { if (t.place === a) t.place = b; }); }, 'plats') }), s.places.length > 1 && !s.tasks.some(t => t.place === p) ? link('Ta bort', () => change(S => S.places = S.places.filter(x => x !== p))) : '')),
+        adder('Lägg till plats', 'Till exempel Stugan', s.places, 'plats', (S, n) => S.places.push(n))))];
+  }
+
+  /* ---- start ---- */
+  St.init(what => { if (what === 'data' && $('dlg').open) $('dlg').close(); if (what === 'data') render(); else drawTop(); }).then(render);
+  render();
+  setInterval(() => { const t = M.todayISO(); if (t !== lastDay) { if (monday === M.monday(lastDay)) monday = M.monday(t); lastDay = t; if (S()) St.sync(); render(); } }, 60000);
+})();
