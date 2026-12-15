@@ -4,7 +4,7 @@
   const M = window.Model, F = window.Files, St = window.Store;
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
-  const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
+  const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
   let monday = M.monday(M.todayISO()), open = new Set(), lastDay = M.todayISO();
   const keep = () => localStorage.setItem(UI, JSON.stringify(ui));
 
@@ -37,6 +37,25 @@
       type: 'button', class: 'who ' + color(p), 'data-k': pre + p, 'aria-pressed': String(who.includes(p) && !(two && multi)),
       onclick: () => fn(multi && !two ? M.order(S(), who.includes(p) ? who.filter(x => x !== p) : [...who, p]) : !multi && who.includes(p) ? [] : [p])
     }, p)), all.length > 1 ? h('button', { type: 'button', class: 'who cx', 'data-k': pre + '+', 'aria-pressed': String(multi), onclick: () => fn(multi ? [] : all.slice()) }, 'Tillsammans') : '');
+  }
+
+  /* Rader i schemat. Utan rumsvisning blir rummen en gemensam rad per syssla. */
+  function rowsOf(chores) {
+    if (ui.rooms) return chores.map(c => ({ ...c, names: [c.name] }));
+    const out = [];
+    for (const c of chores) {
+      const r = c.group && out.find(x => x.group === c.group);
+      if (r) r.names.push(c.name); else out.push({ ...c, name: c.group || c.name, names: [c.name] });
+    }
+    return out;
+  }
+  const roomOf = n => { const c = M.chore(S(), n); return c && c.room || n; };
+  const showRooms = () => { ui.rooms = true; keep(); render(); };
+  const roomSwitch = () => S().chores.some(c => c.group && !c.off) ? h('label', { class: 'row' }, h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-k': 'rooms', checked: ui.rooms, onchange: e => { ui.rooms = e.target.checked; open.clear(); keep(); render(); } }), 'Visa rum för rum') : '';
+  /* Ruta för flera rum som skiljer sig åt: varje person med antal rum. */
+  function mixed(whos) {
+    const list = S().people.map(p => [p, whos.filter(w => w.includes(p)).length]).filter(x => x[1]);
+    return list.map(([p, n]) => h('span', { class: 'bit ' + color(p) }, h('span', {}, p), h('b', {}, list.length > 1 ? n : `${n} av ${whos.length}`)));
   }
 
   /* ---- ramen ---- */
@@ -121,19 +140,36 @@
     const used = s.chores.filter(c => !c.off || days.some(d => M.entry(s, d, c.name)));
     const empty = !s.plans.some(p => Object.keys(p.cells).length);
     const todays = M.dayEntries(s, today);
+    const mine = p => {
+      const e = todays.filter(x => x.who.includes(p)), done = new Set(), out = [];
+      for (const x of e) {
+        const c = M.chore(s, x.name); if (!c.group) { out.push(x.name + (x.who.length > 1 ? ' (tillsammans)' : '')); continue; }
+        if (done.has(c.group)) continue; done.add(c.group);
+        const all = todays.filter(y => M.chore(s, y.name).group === c.group), my = all.filter(y => y.who.includes(p));
+        const t = my.every(y => y.who.length > 1) ? ' (tillsammans)' : '';
+        out.push(c.group + (my.length === s.chores.filter(y => y.group === c.group && !y.off).length ? '' : ': ' + my.map(y => roomOf(y.name).toLowerCase()).join(', ')) + t);
+      }
+      return out;
+    };
     const tasks = s.tasks.filter(t => (t.done ? t.done >= monday && t.done <= days[6] : t.date && (t.date <= days[6] && (t.date >= monday || monday <= today && today <= days[6])))).sort(byDate);
     if (ui.who !== 'alla' && !s.people.includes(ui.who)) ui.who = 'alla';
     return [
       empty ? h('div', { class: 'empty' }, h('p', {}, 'Schemat är tomt. Fyll i vem som gör vad i Grundschema, så visas veckan här.'), btn('Till Grundschema', () => { ui.tab = 'schema'; keep(); render(); }, 'main')) :
         h('section', { class: 'form' }, h('h2', {}, `I dag, ${M.DAYS_LONG[M.dow(today)]} ${M.niceDate(today)}`),
-          h('div', { class: 'today' }, s.people.map(p => { const e = todays.filter(x => x.who.includes(p)); return h('div', { class: color(p) }, h('strong', {}, p), e.length ? h('ul', {}, e.map(x => h('li', {}, x.name + (x.who.length > 1 ? ' (tillsammans)' : '')))) : h('p', { class: 'soft' }, 'Inget i schemat')); }))),
+          h('div', { class: 'today' }, s.people.map(p => { const e = mine(p); return h('div', { class: color(p) }, h('strong', {}, p), e.length ? h('ul', {}, e.map(x => h('li', {}, x))) : h('p', { class: 'soft' }, 'Inget i schemat')); }))),
       h('div', { class: 'head' }, h('h1', {}, `Vecka ${wk.w}`), h('span', { class: 'soft' }, `${M.niceDate(monday)} – ${M.niceDate(days[6])} ${days[6].slice(0, 4)}`),
         h('div', { class: 'row' }, btn('Förra', () => { monday = M.addDays(monday, -7); render(); }, '', { 'data-k': 'prev' }), btn('Nästa', () => { monday = M.addDays(monday, 7); render(); }, '', { 'data-k': 'next' }), monday !== M.monday(today) && btn('Den här veckan', () => { monday = M.monday(today); render(); })),
-        h('div', { class: 'row push' }, seg('Visa', [['alla', 'Alla'], ...s.people.map(p => [p, p])], ui.who, v => { ui.who = v; keep(); render(); }), btn('Ändra hela veckan', () => spanDialog(days)))),
+        h('div', { class: 'row push' }, roomSwitch(), seg('Visa', [['alla', 'Alla'], ...s.people.map(p => [p, p])], ui.who, v => { ui.who = v; keep(); render(); }), btn('Ändra hela veckan', () => spanDialog(days)))),
       cloth(days.map((d, i) => h('th', { scope: 'col', class: d === today && 'now' }, h('button', { type: 'button', 'data-k': 'd' + i, title: 'Ändra hela dagen', onclick: () => spanDialog([d]) }, `${M.DAYS[i]} ${M.shortDate(d)}`))),
-        used, (c, i) => {
-          const d = days[i], e = M.entry(s, d, c.name), label = `${c.name}, ${M.DAYS_LONG[i]}: `;
-          const base = { type: 'button', 'data-k': c.name + i, onclick: () => devDialog(d, c.name) };
+        rowsOf(used), (c, i) => {
+          const d = days[i], on = c.names.filter(n => !M.chore(s, n).off || M.entry(s, d, n)), rooms = on.length ? on : c.names.slice(0, 1), es = rooms.map(n => M.entry(s, d, n)), e = es[0], label = `${c.name}, ${M.DAYS_LONG[i]}: `;
+          const base = { type: 'button', 'data-k': c.name + i, onclick: () => devDialog(d, c.name, rooms) };
+          const sig = x => x ? JSON.stringify([x.who, x.status, x.plan, x.note, rooms.length > 1 && x.ownMin]) : '';
+          if (es.some(x => sig(x) !== sig(e))) {
+            const t = es.map((x, j) => `${roomOf(rooms[j])}: ${!x ? 'ingen' : x.who.length ? names(x.who) : 'blev inte av'}`).join(', '), has = es.filter(Boolean), whos = es.map(x => x ? x.who : []);
+            const dim = ui.who !== 'alla' && !has.some(x => (x.who.length ? x.who : x.plan).includes(ui.who)) ? ' dim' : '', any = whos.some(w => w.length);
+            return h('button', { ...base, onclick: showRooms, class: 'cell many' + (any ? has.some(x => x.status !== 'plan') ? ' changed' : '' : ' skipped') + dim, 'aria-label': label + t, title: t + '. Klicka för att se rummen.' }, any ? mixed(whos) : 'Blev inte av');
+          }
           if (!e) return h('button', { ...base, class: 'cell', 'aria-label': label + 'ingen', title: 'Lägg till' });
           const note = e.note ? '. ' + e.note : '', dim = ui.who !== 'alla' && !(e.who.length ? e.who : e.plan).includes(ui.who) ? ' dim' : '';
           if (e.status === 'skipped') return h('button', { ...base, class: 'cell skipped' + dim, 'aria-label': label + 'blev inte av' + note, title: 'Blev inte av' + note }, names(e.plan));
@@ -145,20 +181,20 @@
       tasks.length ? h('section', { class: 'form' }, h('h2', {}, 'Engångssaker den här veckan'), taskList(tasks)) : ''
     ];
   }
-  function devDialog(d, name) {
-    const s = S(), e = M.entry(s, d, name), plan = M.plannedWho(s, d, name);
+  function devDialog(d, title, all) {
+    const s = S(), name = all[0], many = all.length > 1, e = M.entry(s, d, name), plan = M.plannedWho(s, d, name);
     let who = e ? e.who.slice() : [], skip = !!e && e.status === 'skipped', min = e ? e.min : M.chore(s, name).min, note = e ? e.note : '', msg = '';
-    dialog(`${name}, ${M.DAYS_LONG[M.dow(d)]} ${M.niceDate(d)}`, (redraw, close) => [
-      h('p', { class: 'soft' }, plan.length ? `Enligt planen: ${names(plan)}` : 'Finns inte i planen den här dagen.'),
+    dialog(`${title}, ${M.DAYS_LONG[M.dow(d)]} ${M.niceDate(d)}`, (redraw, close) => [
+      h('p', { class: 'soft' }, plan.length ? `Enligt planen: ${names(plan)}` : 'Finns inte i planen den här dagen.', many ? ' Gäller alla rum. Slå på Visa rum för rum om bara något rum ska ändras.' : ''),
       h('div', { class: 'field' }, 'Vem gjorde det?', h('div', { class: 'row' }, whoPick(skip ? [] : who, v => { who = v; skip = false; redraw(); }, 'dv'),
         plan.length ? h('button', { type: 'button', class: 'who cx', 'aria-pressed': String(skip), onclick: () => { skip = !skip; who = skip ? [] : plan.slice(); redraw(); } }, 'Blev inte av') : '')),
-      h('div', { class: 'pair' }, h('label', {}, 'Minuter', h('input', { type: 'number', min: 0, max: 1440, value: min, disabled: skip, oninput: x => min = x.target.value })), h('label', {}, 'Notering', h('input', { type: 'text', value: note, maxlength: 200, oninput: x => note = x.target.value }))),
+      h('div', { class: 'pair' }, many ? '' : h('label', {}, 'Minuter', h('input', { type: 'number', min: 0, max: 1440, value: min, disabled: skip, oninput: x => min = x.target.value })), h('label', {}, 'Notering', h('input', { type: 'text', value: note, maxlength: 200, oninput: x => note = x.target.value }))),
       h('p', { class: 'err', role: 'alert' }, msg),
       h('div', { class: 'foot' }, btn('Spara', () => {
         if (plan.length && !who.length && !skip) { msg = 'Välj vem som gjorde det, eller Blev inte av.'; return redraw(); }
         const std = M.chore(s, name).min, m = min === '' || isNaN(+min) ? std : Math.max(0, Math.round(+min));
-        close(); change(S => M.setDev(S, d, name, { who: skip ? [] : who, min: skip || !who.length || m === std ? null : m, note: !who.length && !plan.length ? '' : note.trim() }));
-      }, 'main'), btn('Avbryt', close), S().dev[d] && S().dev[d][name] ? btn(plan.length ? 'Tillbaka till planen' : 'Ta bort', () => { close(); change(S => M.setDev(S, d, name, null)); }, 'push') : '')
+        close(); change(S => all.forEach(n => M.setDev(S, d, n, { who: skip ? [] : who, min: many || skip || !who.length || m === std ? null : m, note: !who.length && !plan.length ? '' : note.trim() })));
+      }, 'main'), btn('Avbryt', close), S().dev[d] && S().dev[d][name] ? btn(plan.length ? 'Tillbaka till planen' : 'Ta bort', () => { close(); change(S => all.forEach(n => M.setDev(S, d, n, null))); }, 'push') : '')
     ]);
   }
   function spanDialog(days) {
@@ -185,11 +221,11 @@
   }
   function planView() {
     const s = S(), from = currentFrom(), plan = M.planAt(s, from) || { cells: {} }, b = brush();
-    const next = s.plans.find(p => p.from > from), act = s.chores.filter(c => !c.off);
+    const next = s.plans.find(p => p.from > from), act = rowsOf(s.chores.filter(c => !c.off));
     const paint = () => b.erase ? null : { u: b.u, j: b.alt ? b.j : b.u };
     const eq = (x, y) => !!x && !!y && M.same(x.u, y.u) && M.same(x.j, y.j);
-    const cellAt = (c, i) => plan.cells[c.name] && plan.cells[c.name][i];
-    const put = (c, days, cell) => change(S => { const p = M.planFrom(S, from); for (const i of days) M.setCell(p, c.name, i, cell); });
+    const cellAt = (n, i) => plan.cells[n] && plan.cells[n][i] || null;
+    const put = (c, days, cell) => change(S => { const p = M.planFrom(S, from); for (const i of days) for (const n of c.names) M.setCell(p, n, i, cell); });
     const set = fn => { fn(); keep(); render(); };
     const t = M.totals(s, M.typicalWeek(s, plan));
     return [
@@ -200,13 +236,18 @@
           h('button', { type: 'button', class: 'who cx', 'data-k': 'erase', 'aria-pressed': String(b.erase), onclick: () => set(() => b.erase = !b.erase) }, 'Sudda'),
           h('label', { class: 'row' }, h('input', { type: 'checkbox', 'data-k': 'alt', checked: b.alt, onchange: e => set(() => { b.alt = e.target.checked; b.erase = false; if (b.alt) b.j = s.people.filter(p => !b.u.includes(p)).slice(0, 1); if (b.alt && !b.j.length) b.j = [s.people[0]]; if (!b.alt && !b.u.length) b.u = [s.people[0]]; }) }), 'Olika udda och jämna veckor')),
         b.alt ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Jämna veckor'), whoPick(b.erase ? [] : b.j, v => set(() => { b.erase = false; b.j = v; if (!v.length && !b.u.length) b.j = [s.people[0]]; }), 'bj')) : '',
-        h('p', { class: 'small soft' }, 'Klicka eller dra över rutorna. Klicka igen för att tömma en ruta.')),
+        h('div', { class: 'head' }, h('p', { class: 'small soft' }, 'Klicka eller dra över rutorna. Klicka igen för att tömma en ruta.', ui.rooms ? '' : ' En ruta för röjning eller golv gäller alla rum.'), h('div', { class: 'push' }, roomSwitch()))),
       cloth(M.DAYS.map(d => h('th', { scope: 'col' }, d)), act, (c, i) => {
-        const cell = cellAt(c, i), split = cell && !M.same(cell.u, cell.j);
+        const cells = c.names.map(n => cellAt(n, i)), cell = cells[0];
+        if (cells.some(x => x !== cell && !eq(x, cell))) {
+          const t = cells.map((x, j) => `${roomOf(c.names[j])}: ${!x ? 'ingen' : M.same(x.u, x.j) ? names(x.u) : `${names(x.u)} udda, ${names(x.j)} jämna`}`).join(', ');
+          return h('button', { type: 'button', class: 'cell many', 'data-k': c.name + i, 'aria-label': `${c.name}, ${M.DAYS_LONG[i]}: ${t}`, title: t + '. Klicka för att se rummen.', onclick: showRooms }, mixed(cells.map(x => x ? [...new Set([...x.u, ...x.j])] : [])));
+        }
+        const split = cell && !M.same(cell.u, cell.j);
         const label = !cell ? 'ingen' : split ? `udda veckor ${names(cell.u)}, jämna veckor ${names(cell.j)}` : names(cell.u);
         const lane = who => h('span', { class: 'lane' }, who.length ? bits(who) : h('span', { class: 'gap' }));
-        return h('button', { type: 'button', class: 'cell' + (split ? ' alt' : ''), 'data-k': c.name + i, 'data-c': c.name, 'data-i': i, 'aria-label': `${c.name}, ${M.DAYS_LONG[i]}: ${label}`, title: label,
-          onpointerdown: e => { if (e.button) return; drag = { cell: eq(cell, paint()) ? null : paint(), seen: new Set() }; e.target.releasePointerCapture && e.target.closest('.cell').hasPointerCapture(e.pointerId) && e.target.closest('.cell').releasePointerCapture(e.pointerId); dragTo(c.name, i); },
+        return h('button', { type: 'button', class: 'cell' + (split ? ' alt' : ''), 'data-k': c.name + i, 'data-c': c.names.join('\n'), 'data-i': i, 'aria-label': `${c.name}, ${M.DAYS_LONG[i]}: ${label}`, title: label,
+          onpointerdown: e => { if (e.button) return; drag = { cell: eq(cell, paint()) ? null : paint(), seen: new Set() }; e.target.releasePointerCapture && e.target.closest('.cell').hasPointerCapture(e.pointerId) && e.target.closest('.cell').releasePointerCapture(e.pointerId); dragTo(c.names.join('\n'), i); },
           onclick: e => { if (!e.detail) put(c, [i], eq(cell, paint()) ? null : paint()); } },
           !cell ? '' : split ? [lane(cell.u), lane(cell.j)] : bits(cell.u));
       }, c => h('div', { class: 'names' }, h('span', {}, c.name), h('button', { type: 'button', class: 'link fill', 'data-k': 'all' + c.name, 'aria-label': `Alla dagar: ${c.name}`, onclick: () => put(c, [0, 1, 2, 3, 4, 5, 6], paint()) }, 'alla')), 'draw'),
@@ -218,9 +259,9 @@
   function dragTo(name, i) {
     const k = name + '\n' + i; if (!drag || drag.seen.has(k)) return;
     drag.seen.add(k); const cell = drag.cell;
-    change(S => M.setCell(M.planFrom(S, currentFrom()), name, i, cell));
+    change(S => { const p = M.planFrom(S, currentFrom()); for (const n of name.split('\n')) M.setCell(p, n, i, cell); });
   }
-  document.addEventListener('pointermove', e => { if (!drag) return; const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest('.draw .cell'); if (c) dragTo(c.dataset.c, +c.dataset.i); });
+  document.addEventListener('pointermove', e => { if (!drag) return; const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest('.draw .cell[data-c]'); if (c) dragTo(c.dataset.c, +c.dataset.i); });
   for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => drag = null);
 
   /* ---- engångssaker ---- */
@@ -290,7 +331,7 @@
     let list = typical ? M.typicalWeek(s, M.planAt(s, ui.stamp === today && ui.planFrom > today ? ui.planFrom : today) || s.plans[0]) : from <= to ? M.entries(s, from, to) : [];
     if (!typical && ui.scope !== 'allt') list = list.filter(e => e.type === (ui.scope === 'vardag' ? 'chore' : 'task'));
     if (ui.view !== 'alla' && !s.people.includes(ui.view)) ui.view = 'alla';
-    const t = M.totals(s, list), unit = ui.unit, people = ui.view === 'alla' ? s.people : [ui.view];
+    const t = M.totals(s, list, !ui.rooms), unit = ui.unit, people = ui.view === 'alla' ? s.people : [ui.view];
     const rows = [...t.rows.values()].filter(r => people.some(p => r.people[p].n));
     const show = { min: unit !== 'antal', n: unit !== 'tid' };
     const up = f => { f(); keep(); render(); };
@@ -298,7 +339,7 @@
     return [
       h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('select', { 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
         ui.period === 'eget' ? h('div', { class: 'row' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
-        h('div', { class: 'row push' }, seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)))),
+        h('div', { class: 'row push' }, roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)))),
       h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. Planen räknas som gjord om inget annat är noterat.`),
         typical ? '' : h('div', { class: 'push' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], ui.scope, v => up(() => ui.scope = v)))),
       !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : 'Det finns inget att räkna för det här urvalet.')) : [
@@ -321,11 +362,12 @@
       const v = r.people[p][k], txt = f(v) + (k === 'n' && show.min ? ' ggr' : '');
       return h('div', { class: 'b' + c, title: `${p}, ${r.name}: ${txt}` }, v ? h('i', { style: { width: `calc((100% - 5.5rem) * ${v / m})` } }) : '', h('span', { class: v ? '' : 'soft' }, v ? txt : '–'));
     });
+    const room = (e, r) => e.name !== r.name ? ', ' + roomOf(e.name).toLowerCase() : '';
     const cell = (r, p, cls) => h('td', { class: color(p) + ' ' + (cls || '') }, bars(r, p));
     const line = r => {
       const isOpen = open.has(r.key);
       const name = h('th', { scope: 'row', class: 'mid' }, h('button', { type: 'button', 'data-k': 'r' + r.key, 'aria-expanded': String(isOpen), title: 'Visa tillfällen', onclick: () => { isOpen ? open.delete(r.key) : open.add(r.key); render(); } }, r.name));
-      const det = isOpen && h('tr', {}, h('td', { colspan: people.length + 1 }, h('ul', { class: 'detail small' }, r.list.filter(e => people.some(p => e.who.includes(p))).map(e => h('li', {}, typical ? `${M.DAYS_LONG[e.day]}${e.parity ? ', ' + e.parity : ''}: ${names(e.who)}` : `${M.DAYS[M.dow(e.date)]} ${M.shortDate(e.date)}: ${names(e.who)}, ${M.dur(e.min)}${e.note ? ', ' + e.note : ''}`)))));
+      const det = isOpen && h('tr', {}, h('td', { colspan: people.length + 1 }, h('ul', { class: 'detail small' }, r.list.filter(e => people.some(p => e.who.includes(p))).map(e => h('li', {}, typical ? `${M.DAYS_LONG[e.day]}${e.parity ? ', ' + e.parity : ''}${room(e, r)}: ${names(e.who)}` : `${M.DAYS[M.dow(e.date)]} ${M.shortDate(e.date)}${room(e, r)}: ${names(e.who)}, ${M.dur(e.min)}${e.note ? ', ' + e.note : ''}`)))));
       return [h('tr', {}, fly ? [cell(r, people[0], 'left'), name, cell(r, people[1])] : [name, people.map(p => cell(r, p))]), det];
     };
     const groups = [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')]].filter(g => g[1].length);
@@ -348,7 +390,8 @@
       const i = h('input', { type: 'text', placeholder: ph, 'aria-label': label, 'data-k': 'add' + what });
       return h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const n = M.cleanName(i.value); if (!n) return i.focus(); if (M.taken(list, n)) return alertBox('Finns redan', `Det finns redan en ${what} som heter ${n}.`); change(S => fn(S, n)); } }, i, extra, h('button', { class: 'btn' }, label));
     };
-    const cat = h('select', { 'aria-label': 'Område' }, M.CATS.map(c => opt(c, c, 'Städning'))), min = h('input', { type: 'number', min: 0, max: 1440, value: 20, 'aria-label': 'Minuter' });
+    const cat = h('select', { 'aria-label': 'Område' }, M.CATS.map(c => opt(c, c, 'Städning'))), min = h('input', { type: 'number', min: 0, max: 1440, value: 20, 'aria-label': 'Minuter' }), per = h('input', { type: 'checkbox' });
+    const groups = M.groups(s), roomCat = g => (s.chores.find(c => c.group === g) || {}).cat;
     const act = s.chores.filter(c => !c.off);
     return [h('h1', {}, 'Inställningar'), h('div', { class: 'settings' },
       h('section', { class: 'panel' }, h('h2', {}, 'Mapp i Obsidian'),
@@ -359,14 +402,21 @@
         s.people.length < 6 ? adder('Lägg till person', 'Namn', s.people, 'person', (S, n) => S.people.push(n)) : ''),
       h('section', { class: 'panel' }, h('h2', {}, 'Sysslor i schemat'), h('p', { class: 'soft' }, 'Minuterna är ungefärliga förslag. Ändrar du dem räknas även tidigare veckor om.'),
         h('table', { class: 'edit' }, h('thead', {}, h('tr', {}, ['Syssla', 'Område', 'Minuter'].map(t => h('th', { scope: 'col' }, t)), h('td', {}))), h('tbody', {}, act.map(c => h('tr', {},
-          h('td', {}, h('input', { type: 'text', value: c.name, 'aria-label': 'Syssla', 'data-k': 'c' + c.name, onchange: rename(s.chores.map(x => x.name), c.name, M.renameChore, 'syssla') })),
+          h('td', {}, c.group ? c.name : h('input', { type: 'text', value: c.name, 'aria-label': 'Syssla', 'data-k': 'c' + c.name, onchange: rename([...s.chores.map(x => x.name), ...groups], c.name, M.renameChore, 'syssla') })),
           h('td', {}, h('select', { 'aria-label': `Område för ${c.name}`, 'data-k': 'k' + c.name, onchange: e => change(() => c.cat = e.target.value) }, M.CATS.map(k => opt(k, k, c.cat)))),
           h('td', {}, h('input', { type: 'number', min: 0, max: 1440, value: c.min, 'aria-label': `Minuter för ${c.name}`, 'data-k': 'm' + c.name, onchange: e => change(() => c.min = Math.min(1440, Math.max(0, Math.round(+e.target.value || 0)))) })),
           h('td', {}, link('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Sysslan försvinner ur schemat från och med i dag. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => M.removeChore(S, c.name, M.todayISO()))))))))),
-        adder('Lägg till syssla', 'Till exempel Vattna blommor', act.map(c => c.name), 'syssla', (S, n) => {
+        adder('Lägg till syssla', 'Till exempel Vattna blommor', [...act.map(c => c.name), ...groups], 'syssla', (S, n) => {
+          if (per.checked) { for (const r of S.rooms) M.addRoomChore(S, n, r, currentFrom(), cat.value, Math.max(0, Math.round(+min.value || 0))); return; }
           const old = S.chores.find(c => c.name.toLowerCase() === n.toLowerCase()), v = { cat: cat.value, min: Math.max(0, Math.round(+min.value || 0)), off: false };
           if (old) Object.assign(old, v); else S.chores.push({ name: n, ...v });
-        }, [cat, min])),
+        }, [cat, min, h('label', { class: 'row' }, per, 'Rum för rum')])),
+      h('section', { class: 'panel' }, h('h2', {}, 'Rum'), h('p', { class: 'soft' }, `Bocka i vad som ska finnas med för varje rum. Varje rum räknas som en egen syssla. Ett nytt rum får samma schema som de andra rummen från och med ${M.niceDate(currentFrom())}.`),
+        h('table', { class: 'edit rooms' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Rum'), groups.map(g => h('th', { scope: 'col' }, g)), h('td', {}))), h('tbody', {}, s.rooms.map(r => h('tr', {},
+          h('td', {}, h('input', { type: 'text', value: r, 'aria-label': 'Rum', 'data-k': 'r' + r, onchange: rename(s.rooms, r, M.renameRoom, 'rum') })),
+          groups.map(g => { const c = s.chores.find(x => x.group === g && x.room === r && !x.off); return h('td', {}, h('input', { type: 'checkbox', checked: !!c, 'aria-label': `${g}: ${r}`, 'data-k': 'g' + g + r, onchange: () => change(S => c ? M.removeChore(S, c.name, M.todayISO()) : M.addRoomChore(S, g, r, currentFrom(), roomCat(g))) })); }),
+          h('td', {}, s.chores.some(c => c.room === r) ? '' : link('Ta bort', () => change(S => S.rooms = S.rooms.filter(x => x !== r))))))) ),
+        adder('Lägg till rum', 'Till exempel Kök', s.rooms, 'rum', (S, n) => S.rooms.push(n))),
       h('section', { class: 'panel' }, h('h2', {}, 'Platser'), h('p', { class: 'soft' }, 'Används för engångssaker, till exempel om ni har ett andra hus att ta hand om.'),
         s.places.map(p => h('div', { class: 'row' }, h('input', { type: 'text', value: p, 'aria-label': 'Plats', 'data-k': 'l' + p, onchange: rename(s.places, p, (S, a, b) => { S.places = S.places.map(x => x === a ? b : x); S.tasks.forEach(t => { if (t.place === a) t.place = b; }); }, 'plats') }), s.places.length > 1 && !s.tasks.some(t => t.place === p) ? link('Ta bort', () => change(S => S.places = S.places.filter(x => x !== p))) : '')),
         adder('Lägg till plats', 'Till exempel Stugan', s.places, 'plats', (S, n) => S.places.push(n))))];

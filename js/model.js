@@ -8,11 +8,19 @@
   const KINDS = ['Bilen', 'Barnkläder', 'Presenter', 'Fester och kalas', 'Hus och hem', 'Ärenden', 'Övrigt'];
   const DEFAULT_CHORES = [
     ['Lämna barnen', 'Barnen', 30], ['Hämta barnen', 'Barnen', 30],
-    ['Handla mat', 'Mat', 45], ['Laga middag', 'Mat', 45], ['Röja upp efter maten', 'Mat', 20],
+    ['Laga frukost', 'Mat', 15], ['Röja upp efter frukost', 'Mat', 10],
+    ['Laga lunch', 'Mat', 30], ['Röja upp efter lunch', 'Mat', 15],
+    ['Laga middag', 'Mat', 45], ['Röja upp efter middag', 'Mat', 20], ['Handla mat', 'Mat', 45],
     ['Tvätta', 'Tvätt', 20], ['Vika tvätten', 'Tvätt', 20],
     ['Röja upp', 'Städning', 20], ['Städa golv', 'Städning', 40], ['Städa badrum', 'Städning', 30],
     ['Ta ut soporna', 'Övrigt', 10]
   ];
+  /* Sysslor som görs rum för rum. Varje rum är en egen syssla, ”Röja upp: Hall”, och räknas för sig. */
+  const VERSION = 2;
+  const ROOMS = ['Vardagsrum', 'Sovrum', 'Barnens rum', 'Hall'];
+  const ROOM_MIN = { 'Röja upp': { 'Vardagsrum': 10, 'Sovrum': 5, 'Barnens rum': 10, 'Hall': 5 }, 'Städa golv': { 'Vardagsrum': 15, 'Sovrum': 10, 'Barnens rum': 10, 'Hall': 5 } };
+  const roomMin = (g, r) => (ROOM_MIN[g] || {})[r] || 10;
+  const roomChore = (g, room, cat, min, off) => ({ name: g + ': ' + room, cat, min, off: !!off, group: g, room });
 
   /* ---- datum, alltid som 'ÅÅÅÅ-MM-DD' ---- */
   const pad = n => String(n).padStart(2, '0');
@@ -34,11 +42,55 @@
 
   /* ---- tillstånd ---- */
   function fresh(names, from) {
-    return {
+    return upgrade({
       people: names.slice(), places: ['Hemma'],
       chores: DEFAULT_CHORES.map(([name, cat, min]) => ({ name, cat, min, off: false })),
       plans: [{ from, cells: {} }], dev: {}, notes: {}, tasks: []
-    };
+    });
+  }
+  /* Version 1 hade en rad för maten och en per städsyssla. Allt som är ifyllt följer med till de nya raderna. */
+  function upgrade(S) {
+    if (!S || S.v >= VERSION) return S;
+    const has = n => S.chores.some(c => c.name.toLowerCase() === n.toLowerCase());
+    if (has('Röja upp efter maten') && !has('Röja upp efter middag')) renameChore(S, chore(S, 'Röja upp efter maten') ? 'Röja upp efter maten' : S.chores.find(c => c.name.toLowerCase() === 'röja upp efter maten').name, 'Röja upp efter middag');
+    const meals = DEFAULT_CHORES.filter(c => c[1] === 'Mat').map(c => c[0].toLowerCase());
+    for (const [name, cat, min] of DEFAULT_CHORES) if (/frukost|lunch/.test(name) && !has(name)) S.chores.push({ name, cat, min, off: false });
+    const isMeal = c => meals.includes(c.name.toLowerCase()), at = S.chores.findIndex(isMeal);
+    const ms = S.chores.filter(isMeal).sort((a, b) => meals.indexOf(a.name.toLowerCase()) - meals.indexOf(b.name.toLowerCase()));
+    const rest = S.chores.filter(c => !isMeal(c)), before = S.chores.slice(0, at).filter(c => !isMeal(c)).length;
+    S.chores = [...rest.slice(0, before), ...ms, ...rest.slice(before)];
+    S.rooms = ROOMS.slice();
+    for (const g of Object.keys(ROOM_MIN)) {
+      const c = chore(S, g); if (!c) continue;
+      const std = DEFAULT_CHORES.find(x => x[0] === g)[2], f = c.min === std ? 1 : c.min / ROOMS.reduce((a, r) => a + roomMin(g, r), 0);
+      const list = ROOMS.map(r => roomChore(g, r, c.cat, Math.round(roomMin(g, r) * f), c.off));
+      S.chores.splice(S.chores.indexOf(c), 1, ...list);
+      for (const p of S.plans) if (p.cells[g]) { for (const x of list) p.cells[x.name] = JSON.parse(JSON.stringify(p.cells[g])); delete p.cells[g]; }
+      for (const d of Object.values(S.dev)) if (d[g]) { for (const x of list) d[x.name] = { ...d[g], who: d[g].who.slice(), min: d[g].min == null ? null : Math.round(d[g].min / list.length) }; delete d[g]; }
+    }
+    S.v = VERSION;
+    return S;
+  }
+  const groups = S => [...new Set([...Object.keys(ROOM_MIN), ...S.chores.filter(c => c.group).map(c => c.group)])];
+  /* Slår på en rumssyssla. Den får samma schema som de andra rummen, där de är överens. */
+  function addRoomChore(S, g, room, from, cat, min) {
+    const sib = S.chores.filter(c => c.group === g && !c.off && c.room !== room), name = g + ': ' + room;
+    let c = chore(S, name);
+    if (c) c.off = false;
+    else {
+      c = roomChore(g, room, cat || (sib[0] ? sib[0].cat : 'Städning'), min == null ? roomMin(g, room) : min);
+      const last = S.chores.map(x => x.group).lastIndexOf(g);
+      S.chores.splice(last < 0 ? S.chores.length : last + 1, 0, c);
+    }
+    const p = planFrom(S, from);
+    for (let i = 0; i < 7 && sib.length; i++) {
+      const cells = sib.map(x => p.cells[x.name] && p.cells[x.name][i] || null);
+      if (cells[0] && cells.every(x => x && same(x.u, cells[0].u) && same(x.j, cells[0].j))) setCell(p, name, i, cells[0]);
+    }
+  }
+  function renameRoom(S, a, b) {
+    for (const c of S.chores.filter(c => c.room === a)) { renameChore(S, c.name, c.group + ': ' + b); c.room = b; }
+    S.rooms = S.rooms.map(r => r === a ? b : r);
   }
   const chore = (S, name) => S.chores.find(c => c.name === name);
   const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
@@ -103,15 +155,15 @@
     return out;
   }
   /* Summerar. Görs något tillsammans delas både tid och antal lika. */
-  function totals(S, list) {
+  function totals(S, list, merge) {
     const zero = () => Object.fromEntries(S.people.map(p => [p, { min: 0, n: 0 }]));
     const res = { people: zero(), rows: new Map(), changed: 0, skipped: 0, extra: 0 };
     for (const e of list) {
       if (e.status in res && e.status !== 'people') res[e.status]++;
       if (!e.who.length) continue;
-      const key = e.type + '\n' + e.name;
+      const c = merge && e.type === 'chore' && chore(S, e.name), name = c && c.group || e.name, key = e.type + '\n' + name;
       let row = res.rows.get(key);
-      if (!row) res.rows.set(key, row = { key, type: e.type, name: e.name, cat: e.cat, people: zero(), list: [] });
+      if (!row) res.rows.set(key, row = { key, type: e.type, name, cat: e.cat, people: zero(), list: [] });
       row.list.push(e);
       const part = (e.weight || 1) / e.who.length;
       for (const p of e.who) for (const t of [res.people[p], row.people[p]]) if (t) { t.n += part; t.min += part * e.min; }
@@ -153,6 +205,6 @@
   const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
   const num = n => String(Math.round(n * 10) / 10).replace('.', ',');
 
-  const api = { DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
+  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Model = api;
 })(typeof window === 'undefined' ? globalThis : window);

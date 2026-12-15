@@ -105,8 +105,9 @@
     if (await dir.requestPermission({ mode: 'readwrite' }) === 'granted') { set('busy'); await sync(); }
   }
   async function init(fn) {
-    listener = fn; S = get(KEY, null); known = get(KNOWN, {});
-    window.addEventListener('storage', e => { if (e.key === KEY) { S = get(KEY, null); rev++; listener('data'); } if (e.key === KNOWN) known = get(KNOWN, {}); });
+    listener = fn; S = M.upgrade(get(KEY, null)); known = get(KNOWN, {});
+    if (S) put(KEY, S);
+    window.addEventListener('storage', e => { if (e.key === KEY) { S = M.upgrade(get(KEY, null)); rev++; listener('data'); } if (e.key === KNOWN) known = get(KNOWN, {}); });
     window.addEventListener('focus', () => sync());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
     if (!supported) return;

@@ -40,6 +40,14 @@ main > * { min-width: 0; }
 input:not([type=checkbox]), select, textarea { border: 1px solid #9aa9b3; background: #fff; border-radius: 4px; padding: .42rem .6rem; min-width: 0; }
 input[type=number] { width: 5.5rem; }
 input[type=checkbox] { width: 1.15rem; height: 1.15rem; accent-color: var(--ink); margin: 0; flex: none; }
+.switch { appearance: none; width: 2.5rem !important; height: 1.4rem !important; border-radius: 1rem; background: #7b8a95; position: relative; cursor: pointer; }
+.switch::before { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; transition: left .12s; }
+.switch:checked { background: var(--ink); }
+.switch:checked::before { left: 1.3rem; }
+@media (prefers-reduced-motion: reduce) { .switch::before { transition: none; } }
+label.row { cursor: pointer; }
+.edit.rooms { width: auto; }
+.edit.rooms td, .edit.rooms th { padding-right: 1.75rem; }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
 .head .push { margin-left: auto; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
@@ -56,7 +64,7 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; accent-color: var(--ink)
 .clothwrap { overflow-x: auto; background: var(--cloth); border: 1px solid var(--thread); }
 .cloth { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 900px; table-layout: fixed; }
 .cloth th { font-weight: 600; text-align: left; }
-.cloth col.first { width: 12.5rem; }
+.cloth col.first { width: 14.5rem; }
 .cloth thead th { padding: .5rem .35rem; vertical-align: bottom; }
 .cloth thead button { border: 0; background: none; padding: 0; font-weight: 600; text-align: left; width: 100%; }
 .cloth thead button:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -77,6 +85,8 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; accent-color: var(--ink)
 .cell.changed::after, .cell.extra::after { content: ""; position: absolute; top: 0; right: 0; border: solid transparent; border-width: 0 13px 13px 0; border-right-color: #fff; border-top-width: 0; filter: drop-shadow(0 0 1px var(--ink)); }
 .cell.skipped { color: var(--soft); background: #fff; border: 2px dashed #9aa9b3; align-items: center; padding: 0 .4rem; text-decoration: line-through; }
 .cell.dim { opacity: .14; }
+.cell.many .bit { padding: 0 .4rem; gap: .3rem; }
+.cell.many .bit b { font-weight: 700; flex: none; white-space: nowrap; }
 .mark { display: inline-block; width: 1.3rem; height: 1.05rem; vertical-align: -2px; margin-right: .4rem; position: relative; background: var(--soft); overflow: hidden; }
 .mark::after { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 9px 9px 0; border-color: transparent #fff transparent transparent; }
 .mark.skip { background: #fff; border: 2px dashed #9aa9b3; } .mark.skip::after { display: none; }

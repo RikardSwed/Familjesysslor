@@ -15,9 +15,10 @@
   const cellText = c => !c ? '' : M.same(c.u, c.j) ? who(c.u) : who(c.u) + ' / ' + who(c.j);
 
   function homeFile(S) {
-    return front([['typ', 'familjesysslor']]) + `\n# Familj och sysslor\n\n## Personer\n\n` + table(['Namn'], S.people.map(p => [p])) +
+    return front([['typ', 'familjesysslor'], ['version', S.v]]) + `\n# Familj och sysslor\n\n## Personer\n\n` + table(['Namn'], S.people.map(p => [p])) +
       `\n\n## Platser\n\n` + table(['Plats'], S.places.map(p => [p])) +
-      `\n\n## Sysslor\n\n` + table(['Syssla', 'Område', 'Minuter', 'Status'], S.chores.map(c => [c.name, c.cat, c.min, c.off ? 'borttagen' : 'aktiv'])) +
+      `\n\n## Rum\n\n` + table(['Rum'], S.rooms.map(r => [r])) +
+      `\n\n## Sysslor\n\n` + table(['Syssla', 'Område', 'Minuter', 'Status', 'Rum'], S.chores.map(c => [c.name, c.cat, c.min, c.off ? 'borttagen' : 'aktiv', c.room || ''])) +
       `\n\nByt namn på personer och sysslor i appen, så ändras de i alla filer samtidigt.\n`;
   }
   function planFile(S, p) {
@@ -98,16 +99,19 @@
     return rows.slice(2);
   }
   function parse(files) {
-    const bad = [], S = { people: [], places: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [] };
+    const bad = [], S = { people: [], places: [], rooms: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [] };
     if (!files[HOME]) return { S: null, bad: [`Filen ”${HOME}” saknas.`] };
-    const home = readFront(files[HOME]).body;
+    const { o: meta, body: home } = readFront(files[HOME]);
+    S.v = +meta.version || 1;
     S.people = readTable(section(home, 'Personer')).map(r => r[0]).filter(Boolean);
     S.places = readTable(section(home, 'Platser')).map(r => r[0]).filter(Boolean);
-    for (const [name, cat, min, st] of readTable(section(home, 'Sysslor'))) {
+    S.rooms = readTable(section(home, 'Rum')).map(r => r[0]).filter(Boolean);
+    for (const [name, cat, min, st, room] of readTable(section(home, 'Sysslor'))) {
       if (!name) continue;
       if (M.chore(S, name)) { bad.push(`Sysslan ”${name}” finns två gånger i ”${HOME}”.`); continue; }
       if (!/^\d+$/.test(min || '')) bad.push(`Sysslan ”${name}” saknar minuter som heltal i ”${HOME}”.`);
       S.chores.push({ name, cat: M.CATS.includes(cat) ? cat : 'Övrigt', min: parseInt(min, 10) || 0, off: /^borttagen$/i.test(st || '') });
+      if (room && name.endsWith(': ' + room)) { Object.assign(S.chores[S.chores.length - 1], { group: name.slice(0, -room.length - 2), room }); if (!S.rooms.includes(room)) S.rooms.push(room); }
     }
     if (!S.people.length) bad.push(`Inga personer hittades i ”${HOME}”.`);
     if (!S.places.length) S.places = ['Hemma'];
@@ -157,6 +161,7 @@
       }
     }
     S.plans.sort((a, b) => a.from < b.from ? -1 : 1);
+    if (!bad.length) M.upgrade(S);
     return { S, bad };
   }
 
