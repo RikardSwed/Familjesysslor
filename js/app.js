@@ -2,10 +2,10 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
-  const APP_VERSION = '0.4'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
+  const APP_VERSION = '0.5'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
-  const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
+  const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false, taskView: 'lista' }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
   let monday = M.monday(M.todayISO()), open = new Set(), lastDay = M.todayISO();
   const keep = () => localStorage.setItem(UI, JSON.stringify(ui));
 
@@ -88,7 +88,7 @@
     const k = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
     const wrap = document.querySelector('.clothwrap'), sx = wrap ? wrap.scrollLeft : 0;
     drawTop();
-    $('main').className = 'on-' + (S() ? ui.tab : 'start');
+    $('main').className = 'on-' + (!S() ? 'start' : ui.tab === 'saker' && ui.taskView === 'kalender' ? 'kalender' : ui.tab);
     $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
     const w2 = document.querySelector('.clothwrap'); if (w2) { w2.scrollLeft = sx; followDays(w2); }
     if (k && !$('dlg').open) { const el = [...document.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (el) el.focus({ preventScroll: true }); }
@@ -161,7 +161,7 @@
       }
       return out;
     };
-    const tasks = s.tasks.filter(t => (t.done ? t.done >= monday && t.done <= days[6] : t.date && (t.date <= days[6] && (t.date >= monday || monday <= today && today <= days[6])))).sort(byDate);
+    const tasks = s.tasks.filter(t => (t.done ? t.done >= monday && t.done <= days[6] : t.date && (t.date <= days[6] && (t.date >= monday || monday <= today && today <= days[6])))).concat(s.tasks.flatMap(t => M.coming(t, monday, days[6]).map(date => ({ ...t, date, live: t })))).sort(byDate);
     if (ui.who !== 'alla' && !s.people.includes(ui.who)) ui.who = 'alla';
     return [
       empty ? h('div', { class: 'empty' }, h('p', {}, 'Schemat är tomt. Fyll i vem som gör vad i Grundschema, så visas veckan här.'), btn('Till Grundschema', () => { ui.tab = 'schema'; keep(); render(); }, 'main')) :
@@ -280,57 +280,102 @@
 
   /* ---- engångssaker ---- */
   const byDate = (a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1;
+  const yearOf = d => d.slice(0, 4) !== M.todayISO().slice(0, 4) ? ' ' + d.slice(0, 4) : '';
+  const big = s => s.replace(/^./, x => x.toUpperCase());
+  function tick(t, on) {
+    if (!on) return change(S => t.serie ? M.undoOnce(S, t) : t.done = '');
+    if (!t.who.length || t.min == null) { render(); return taskDialog(t, true); }
+    change(S => t.every ? M.finishOnce(S, t, M.todayISO(), F.taskFileName) : t.done = M.todayISO());
+  }
   function taskList(list) {
     const today = M.todayISO();
-    return h('ul', { class: 'list' }, list.map(t => h('li', {},
-      h('input', { type: 'checkbox', checked: !!t.done, 'data-k': 't' + t.file, 'aria-label': `Klar: ${t.title}`, onchange: e => {
-        if (!e.target.checked) return change(() => t.done = '');
-        if (!t.who.length || t.min == null) { e.target.checked = false; return taskDialog(t, true); }
-        change(() => t.done = today);
-      } }),
-      h('div', { class: 'grow' }, h('button', { type: 'button', class: 'title', onclick: () => taskDialog(t) }, t.title),
-        h('div', { class: 'small soft' }, [t.kind, S().places.length > 1 && t.place, t.min != null && M.dur(t.min)].filter(Boolean).join(', '))),
-      t.done ? h('span', { class: 'small soft' }, `Klar ${M.niceDate(t.done)}`) : t.date ? h('span', { class: 'small ' + (t.date < today ? 'late' : 'soft') }, (t.date < today ? 'Skulle varit klar ' : '') + M.niceDate(t.date) + (t.date.slice(0, 4) !== today.slice(0, 4) ? ' ' + t.date.slice(0, 4) : '')) : h('span', { class: 'small soft' }, 'Inget datum'),
-      h('div', { class: 'row small' }, tags(t.who)))));
+    return h('ul', { class: 'list tasks' }, list.map(t => h('li', { onclick: e => { if (!e.target.closest('button, input')) taskDialog(t.live || t); } },
+      t.live ? h('span', { class: 'nobox' }) : h('input', { type: 'checkbox', checked: !!t.done, 'data-k': 't' + t.file, 'aria-label': `Klar: ${t.title}`, onchange: e => tick(t, e.target.checked) }),
+      h('div', { class: 'grow' }, h('button', { type: 'button', class: 'title', onclick: () => taskDialog(t.live || t) }, t.title),
+        h('div', { class: 'small soft' }, [t.kind, S().places.length > 1 && t.place, t.min != null && M.dur(t.min), t.every && big(M.everyText(t.every))].filter(Boolean).join(', '))),
+      t.done ? h('span', { class: 'small soft' }, `Klar ${M.niceDate(t.done)}${yearOf(t.done)}`) : t.date ? h('span', { class: 'small ' + (t.date < today ? 'late' : 'soft') }, (t.date < today ? 'Skulle varit klar ' : '') + M.niceDate(t.date) + yearOf(t.date)) : h('span', { class: 'small soft' }, 'Inget datum'),
+      h('div', { class: 'row small' }, tags(t.who)),
+      h('button', { type: 'button', class: 'link small noprint', 'aria-label': `Ändra ${t.title}`, onclick: () => taskDialog(t.live || t) }, 'Ändra'))));
   }
   function tasksView() {
     const s = S(); if (ui.place !== 'alla' && !s.places.includes(ui.place)) ui.place = 'alla';
-    const list = s.tasks.filter(t => ui.place === 'alla' || t.place === ui.place), todo = list.filter(t => !t.done).sort(byDate), done = list.filter(t => t.done).sort((a, b) => a.done < b.done ? 1 : -1);
+    const list = s.tasks.filter(t => ui.place === 'alla' || t.place === ui.place), cal = ui.taskView === 'kalender';
     return [
-      h('div', { class: 'head' }, h('h1', {}, 'Engångssaker'), h('div', { class: 'row noprint' }, btn('Lägg till', () => taskDialog(null), 'main'), printBtn('engångssaker')), s.places.length > 1 ? h('div', { class: 'push noprint' }, seg('Plats', [['alla', 'Alla platser'], ...s.places.map(p => [p, p])], ui.place, v => { ui.place = v; keep(); render(); })) : ''),
-      h('p', { class: 'soft noprint' }, 'Det som inte går på schema. Räknas i statistiken när du har bockat av det.'),
-      todo.length ? taskList(todo) : h('div', { class: 'empty' }, h('p', {}, 'Inget att göra just nu. Lägg till sådant som besiktning, barnkläder, presenter eller ett kalas att planera.')),
-      done.length ? h('section', { class: 'form' }, h('h2', {}, 'Klart'), taskList(done)) : '',
-      printed()
+      h('div', { class: 'head' }, h('h1', {}, 'Engångssaker'), h('div', { class: 'row noprint' }, btn('Lägg till', () => taskDialog(null), 'main'), seg('Vy', [['lista', 'Lista'], ['kalender', 'Kalender']], cal ? 'kalender' : 'lista', v => { ui.taskView = v; keep(); render(); }), printBtn('engångssaker')), s.places.length > 1 ? h('div', { class: 'push noprint' }, seg('Plats', [['alla', 'Alla platser'], ...s.places.map(p => [p, p])], ui.place, v => { ui.place = v; keep(); render(); })) : ''),
+      h('p', { class: 'soft noprint' }, cal ? 'Klicka på en sak för att ändra den, eller på en dag för att lägga till något.' : 'Det som inte går på schema, även sådant som återkommer. Räknas i statistiken när du har bockat av det.'),
+      ...(cal ? calendar(list) : listView(list)), printed()
     ];
   }
-  function taskDialog(t, finish) {
+  function listView(list) {
+    const todo = list.filter(t => !t.done).sort(byDate), done = list.filter(t => t.done).sort((a, b) => a.done < b.done ? 1 : -1);
+    return [
+      todo.length ? taskList(todo) : h('div', { class: 'empty' }, h('p', {}, 'Inget att göra just nu. Lägg till sådant som besiktning, barnkläder, presenter eller ett kalas att planera.')),
+      done.length ? h('section', { class: 'form' }, h('h2', {}, 'Klart'), taskList(done)) : ''
+    ];
+  }
+  let month = M.todayISO().slice(0, 7);
+  function calendar(list) {
+    const today = M.todayISO(), first = month + '-01', start = M.monday(first), move = n => { const m = +month.slice(0, 4) * 12 + +month.slice(5) - 1 + n; month = `${Math.floor(m / 12)}-${String(m % 12 + 1).padStart(2, '0')}`; render(); };
+    let weeks = 4; while (M.addDays(start, weeks * 7).slice(0, 7) === month) weeks++;
+    const end = M.addDays(start, weeks * 7 - 1), at = {}, put = (d, x) => { if (d >= start && d <= end) (at[d] || (at[d] = [])).push(x); };
+    for (const t of list) { if (t.done || t.date) put(t.done || t.date, { t, st: t.done ? 'done' : t.date < today ? 'over' : 'todo' }); for (const d of M.coming(t, start, end)) put(d, { t, st: 'later' }); }
+    const chip = ({ t, st }, d) => {
+      const what = { done: 'klar', over: 'skulle varit klar', todo: 'att göra', later: 'kommande gång' }[st];
+      return h('button', { type: 'button', class: 'chip ' + st, 'data-k': 'cal' + d + t.file, title: `${t.title}, ${names(t.who) === 'Ingen' ? 'ingen vald' : names(t.who)}, ${what}`, 'aria-label': `${t.title}, ${names(t.who) === 'Ingen' ? 'ingen vald' : names(t.who)}, ${what}`, onclick: () => taskDialog(t) },
+        h('span', { class: 'stripe' }, t.who.length ? t.who.map(p => h('i', { class: color(p) })) : h('i', {})), h('span', { class: 'txt' }, (st === 'done' ? '✓ ' : '') + t.title));
+    };
+    const day = d => h('td', { class: (d.slice(0, 7) !== month ? 'out ' : '') + (d === today ? 'today-cell' : ''), onclick: e => { if (!e.target.closest('button')) taskDialog(null, false, d); } },
+      h('button', { type: 'button', class: 'num', 'data-k': 'day' + d, 'aria-label': `Lägg till ${M.niceDate(d)}`, onclick: () => taskDialog(null, false, d) }, +d.slice(8)), (at[d] || []).map(x => chip(x, d)));
+    const loose = list.filter(t => !t.done && !t.date);
+    return [
+      h('div', { class: 'head' }, h('h2', { class: 'month' }, `${big(M.MONTHS[+month.slice(5) - 1])} ${month.slice(0, 4)}`), h('div', { class: 'row noprint' }, btn('Förra', () => move(-1), '', { 'data-k': 'mprev' }), btn('Nästa', () => move(1), '', { 'data-k': 'mnext' }), month !== today.slice(0, 7) && btn('Den här månaden', () => { month = today.slice(0, 7); render(); })),
+        h('div', { class: 'sum small push' }, S().people.map(tag))),
+      h('div', { class: 'calwrap' }, h('table', { class: 'cal' }, h('thead', {}, h('tr', {}, h('th', { class: 'wk', scope: 'col' }, 'v.'), M.DAYS.map(d => h('th', { scope: 'col' }, d)))),
+        h('tbody', {}, Array.from({ length: weeks }, (_, w) => h('tr', {}, h('th', { class: 'wk', scope: 'row' }, M.week(M.addDays(start, w * 7)).w), [0, 1, 2, 3, 4, 5, 6].map(i => day(M.addDays(start, w * 7 + i)))))))),
+      h('div', { class: 'legend small soft' }, h('span', {}, '✓ Klar'), h('span', {}, h('i', { class: 'mark skip' }), 'Kommande gång för något som återkommer')),
+      loose.length ? h('section', { class: 'form' }, h('h2', {}, 'Utan datum'), taskList(loose)) : ''
+    ];
+  }
+  const REPEAT = [['', 'Nej, bara en gång'], ['1 vecka', 'Varje vecka'], ['2 veckor', 'Varannan vecka'], ['1 månad', 'Varje månad'], ['2 månader', 'Varannan månad'], ['3 månader', 'Var 3:e månad'], ['6 månader', 'Var 6:e månad'], ['1 år', 'Varje år'], ['eget', 'Eget intervall']];
+  function taskDialog(t, finish, date) {
     const s = S(), today = M.todayISO();
-    const v = t ? { ...t } : { title: '', who: [], date: '', done: '', min: 30, kind: 'Övrigt', place: ui.place !== 'alla' ? ui.place : s.places[0], text: '', rest: [] };
+    const v = t ? { ...t } : { title: '', who: [], date: date || '', done: '', min: 30, kind: 'Övrigt', place: ui.place !== 'alla' ? ui.place : s.places[0], text: '', rest: [] };
     if (finish) { v.done = today; if (v.min == null) v.min = 30; }
     const kinds = [...new Set([...M.KINDS, v.kind])], places = [...new Set([...s.places, v.place])];
-    let msg = finish ? 'Välj vem som gjorde det, så räknas det rätt.' : '';
+    let msg = finish ? 'Välj vem som gjorde det, så räknas det rätt.' : '', rep = v.every ? M.everyCode(v.every) : '', n = v.every ? v.every.n : 4, unit = v.every ? v.every.unit : 'månad';
+    if (rep && !REPEAT.some(r => r[0] === rep)) rep = 'eget';
+    const live = t && t.every, past = t && t.serie, oldDate = v.date;
+    const getEvery = () => !rep ? null : rep === 'eget' ? M.parseEvery(`${n} ${unit}`) : M.parseEvery(rep);
     dialog(t ? 'Ändra engångssak' : 'Ny engångssak', (redraw, close) => [
       h('label', {}, 'Vad ska göras?', h('input', { type: 'text', value: v.title, maxlength: 120, oninput: e => v.title = e.target.value })),
       h('div', { class: 'field' }, v.done ? 'Vem gjorde det?' : 'Vem tar det?', whoPick(v.who, w => { v.who = w; redraw(); }, 'tw')),
       h('div', { class: 'pair' },
+        h('label', {}, rep ? 'Nästa gång' : 'Senast', h('input', { type: 'date', value: v.date, onchange: e => v.date = e.target.value })),
+        past ? h('p', { class: 'small soft' }, 'En avklarad gång av något som återkommer.') : h('label', {}, 'Upprepas', h('select', { 'data-k': 'rep', onchange: e => { rep = e.target.value; if (rep && !v.date) v.date = today; redraw(); } }, REPEAT.map(([k, x]) => opt(k, x, rep)))),
+        rep === 'eget' ? h('div', { class: 'field' }, 'Intervall', h('div', { class: 'row' }, 'Var', h('input', { type: 'number', min: 1, max: 999, value: n, 'aria-label': 'Antal', oninput: e => n = e.target.value }), h('select', { 'aria-label': 'Enhet', onchange: e => unit = e.target.value }, [['dag', 'dag'], ['vecka', 'vecka'], ['månad', 'månad'], ['år', 'år']].map(([k, x]) => opt(k, x, unit))))) : '',
         h('label', {}, 'Slag', h('select', { onchange: e => v.kind = e.target.value }, kinds.map(k => opt(k, k, v.kind)))),
         h('label', {}, 'Plats', h('select', { onchange: e => v.place = e.target.value }, places.map(k => opt(k, k, v.place)))),
-        h('label', {}, 'Senast', h('input', { type: 'date', value: v.date, onchange: e => v.date = e.target.value })),
-        h('label', {}, 'Minuter totalt', h('input', { type: 'number', min: 0, max: 10000, value: v.min == null ? '' : v.min, oninput: e => v.min = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)) }))),
+        h('label', {}, rep ? 'Minuter per gång' : 'Minuter totalt', h('input', { type: 'number', min: 0, max: 10000, value: v.min == null ? '' : v.min, oninput: e => v.min = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)) }))),
       h('label', {}, 'Anteckningar', h('textarea', { rows: 3, value: v.text, oninput: e => v.text = e.target.value })),
-      h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!v.done, onchange: e => { v.done = e.target.checked ? today : ''; redraw(); } }), 'Klar'), v.done ? h('input', { type: 'date', value: v.done, 'aria-label': 'Klar den', onchange: e => { if (e.target.value) v.done = e.target.value; } }) : ''),
+      h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!v.done, onchange: e => { v.done = e.target.checked ? today : ''; redraw(); } }), rep ? 'Klar den här gången' : 'Klar'), v.done ? h('input', { type: 'date', value: v.done, 'aria-label': 'Klar den', onchange: e => { if (e.target.value) v.done = e.target.value; } }) : '',
+        live && !v.done ? link('Hoppa över den här gången', () => { close(); change(S => { const x = S.tasks.find(x => x.file === t.file); if (x) x.date = M.nextDate(x.date, x.every, x.date < today ? today : x.date); }); }) : ''),
       h('p', { class: 'err', role: 'alert' }, msg),
       h('div', { class: 'foot' }, btn('Spara', () => {
+        const every = getEvery(), fail = m => { msg = m; redraw(); };
         v.title = v.title.replace(/\s+/g, ' ').trim();
-        if (!v.title) { msg = 'Skriv vad som ska göras.'; return redraw(); }
-        if (v.done && !v.who.length) { msg = 'Välj vem som gjorde det.'; return redraw(); }
+        if (!v.title) return fail('Skriv vad som ska göras.');
+        if (rep && !every) return fail('Skriv intervallet som ett heltal, minst 1.');
+        if (rep && !v.date) return fail('Välj datum för nästa gång.');
+        if (v.done && !v.who.length) return fail('Välj vem som gjorde det.');
         close(); change(S => {
           const old = t && S.tasks.find(x => x.file === t.file);
+          if (old && old.serie && old.done && !v.done) return M.undoOnce(S, old);
+          if (every) v.every = live && v.date === oldDate && live.unit === every.unit && live.day ? { ...every, day: live.day } : M.withDay(every, v.date); else delete v.every;
           v.file = old && old.title === v.title ? old.file : F.taskFileName(S, v.title, old);
-          if (old) S.tasks[S.tasks.indexOf(old)] = v; else S.tasks.push(v);
+          if (old) { S.tasks[S.tasks.indexOf(old)] = v; if (old.file !== v.file) S.tasks.forEach(x => { if (x.serie === old.file) x.serie = v.file; }); } else S.tasks.push(v);
+          if (v.every && v.done) M.finishOnce(S, v, v.done, F.taskFileName);
         });
-      }, 'main'), btn('Avbryt', close), t ? btn('Ta bort', () => confirmBox('Ta bort engångssaken?', `”${t.title}” försvinner ur listan och statistiken, och filen i mappen raderas.`, 'Ta bort', () => change(S => S.tasks = S.tasks.filter(x => x.file !== t.file))), 'push') : '')
+      }, 'main'), btn('Avbryt', close), t ? btn('Ta bort', () => confirmBox('Ta bort engångssaken?', live ? `”${t.title}” kommer inte tillbaka fler gånger. De gånger som är klara finns kvar i statistiken.` : `”${t.title}” försvinner ur listan och statistiken, och filen i mappen raderas.`, 'Ta bort', () => change(S => S.tasks = S.tasks.filter(x => x.file !== t.file))), 'push') : '')
     ]);
   }
 
@@ -342,7 +387,7 @@
     let from = { vecka: M.monday(today), manad: today.slice(0, 8) + '01', fyra: M.addDays(today, -27), allt: first }[ui.period], to = today;
     if (ui.period === 'eget') { if (!M.isDate(ui.from)) ui.from = first; if (!M.isDate(ui.to)) ui.to = today; from = ui.from; to = ui.to; }
     if (to > today) to = today;
-    const typical = ui.period === 'plan';
+    const typical = ui.period === 'plan', tasksOnly = !typical && ui.scope === 'engang';
     let list = typical ? M.typicalWeek(s, M.planAt(s, ui.stamp === today && ui.planFrom > today ? ui.planFrom : today) || s.plans[0]) : from <= to ? M.entries(s, from, to) : [];
     if (!typical && ui.scope !== 'allt') list = list.filter(e => e.type === (ui.scope === 'vardag' ? 'chore' : 'task'));
     if (ui.view !== 'alla' && !s.people.includes(ui.view)) ui.view = 'alla';
@@ -354,12 +399,12 @@
     return [
       h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('span', { class: 'onlyprint soft' }, [P[ui.period], ui.view !== 'alla' && `bara ${ui.view}`, !typical && ui.scope !== 'allt' && (ui.scope === 'vardag' ? 'bara vardagssysslor' : 'bara engångssaker')].filter(Boolean).join(', ')), h('select', { class: 'noprint', 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
         ui.period === 'eget' ? h('div', { class: 'row noprint' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
-        h('div', { class: 'row push noprint' }, roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)), printBtn('statistik'))),
-      h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. Planen räknas som gjord om inget annat är noterat.`),
-        typical ? '' : h('div', { class: 'push noprint' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], ui.scope, v => up(() => ui.scope = v)))),
-      !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : 'Det finns inget att räkna för det här urvalet.')) : [
-        h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
-        h('section', { class: 'panel' }, balance(s, rows, people, show, typical))
+        h('div', { class: 'row push noprint' }, tasksOnly ? '' : roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)), printBtn('statistik'))),
+      h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. ${tasksOnly ? 'Engångssaker räknas när de är bockade som klara.' : 'Planen räknas som gjord om inget annat är noterat.'}`),
+        h('div', { class: 'push noprint' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], typical ? 'vardag' : ui.scope, v => up(() => { ui.scope = v; if (typical && v !== 'vardag') ui.period = 'allt'; open.clear(); })))),
+      !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : tasksOnly ? 'Inga engångssaker är bockade som klara under den här perioden.' : 'Det finns inget att räkna för det här urvalet.')) : [
+        h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', tasksOnly ? 'Antal engångssaker' : 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
+        h('section', { class: 'panel' }, balance(s, rows, people, show, typical, tasksOnly))
       ],
       printed()
     ].flat();
@@ -372,7 +417,7 @@
       h('div', { class: 'bar', 'aria-hidden': 'true' }, ps.filter(p => t.people[p][k]).map(p => h('i', { class: color(p), title: `${p}: ${fmt(t.people[p][k])}`, style: { flex: t.people[p][k] + ' 1 0' } }))),
       h('p', { class: 'small soft' }, ps.length > 1 ? (diff < .05 ? 'Lika fördelat' : `Skillnad: ${fmt(diff)}`) : '')));
   }
-  function balance(s, rows, people, show, typical) {
+  function balance(s, rows, people, show, typical, tasksOnly) {
     const fly = people.length === 2, max = k => Math.max(...rows.flatMap(r => people.map(p => r.people[p][k]))) || 1, mm = max('min'), mn = max('n');
     const bars = (r, p) => [show.min && ['min', mm, M.dur, ''], show.n && ['n', mn, M.num, ' n']].filter(Boolean).map(([k, m, f, c]) => {
       const v = r.people[p][k], txt = f(v) + (k === 'n' && show.min ? ' ggr' : '');
@@ -386,7 +431,7 @@
       const det = isOpen && h('tr', {}, h('td', { colspan: people.length + 1 }, h('ul', { class: 'detail small' }, r.list.filter(e => people.some(p => e.who.includes(p))).map(e => h('li', {}, typical ? `${M.DAYS_LONG[e.day]}${e.parity ? ', ' + e.parity : ''}${room(e, r)}: ${names(e.who)}` : `${M.DAYS[M.dow(e.date)]} ${M.shortDate(e.date)}${room(e, r)}: ${names(e.who)}, ${M.dur(e.min)}${e.note ? ', ' + e.note : ''}`)))));
       return [h('tr', {}, fly ? [cell(r, people[0], 'left'), name, cell(r, people[1])] : [name, people.map(p => cell(r, p))]), det];
     };
-    const groups = [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')]].filter(g => g[1].length);
+    const groups = (tasksOnly ? [...new Set([...M.KINDS, ...rows.map(r => r.cat)])].map(k => [k, rows.filter(r => r.cat === k)]) : [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')]]).filter(g => g[1].length);
     const weight = r => people.reduce((a, p) => a + r.people[p][show.min ? 'min' : 'n'], 0);
     const hp = (p, c) => h('th', { scope: 'col', class: c }, tag(p)), hs = h('th', { scope: 'col', class: 'mid' }, 'Syssla');
     return h('table', { class: 'bal' + (fly ? ' fly' : '') }, h('thead', {}, h('tr', {}, fly ? [hp(people[0], 'left'), hs, hp(people[1])] : [hs, people.map(p => hp(p))])),

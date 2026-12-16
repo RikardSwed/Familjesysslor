@@ -172,6 +172,31 @@ dialog .foot .push { margin-left: auto; }
 .edit td:first-child { width: 45%; } .edit td:first-child input { width: 100%; }
 @media (max-width: 700px) { main, #top { padding-left: 1rem; padding-right: 1rem; } .bal .mid { width: 8rem; } #top .folder { margin: 0 0 .6rem; } }
 
+/* engångssaker: rader och kalender */
+.tasks li { cursor: pointer; }
+.tasks li:hover { background: var(--hollow); }
+.tasks li input { cursor: pointer; }
+.nobox { width: 1.15rem; height: 1.15rem; flex: none; border: 1px dashed #9aa9b3; }
+.month { font-size: 1.5rem; min-width: 13rem; }
+.calwrap { overflow-x: auto; background: var(--cloth); border: 1px solid var(--thread); }
+.cal { width: 100%; min-width: 820px; table-layout: fixed; border-collapse: collapse; }
+.cal th { text-align: left; font-weight: 600; padding: .5rem; }
+.cal .wk { width: 3rem; font-weight: 400; color: var(--soft); vertical-align: top; font-size: .89rem; }
+.cal td { height: 6.25rem; vertical-align: top; padding: .25rem; border: 1px solid var(--thread); cursor: pointer; }
+.cal td:hover { background: var(--hollow); }
+.cal .out .num { color: #8794a0; }
+.cal .num { border: 0; background: none; padding: .1rem .4rem; margin-bottom: .15rem; border-radius: 4px; display: block; }
+.cal .num:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cal .today-cell .num { background: var(--ink); color: #fff; font-weight: 600; }
+.chip { display: flex; width: 100%; align-items: stretch; border: 1px solid #b3c0c8; background: #fff; border-radius: 4px; padding: 0; margin-top: 3px; text-align: left; font-size: .86rem; line-height: 1.25; overflow: hidden; }
+.chip:hover { border-color: var(--ink); }
+.chip .stripe { flex: none; width: .5rem; display: flex; flex-direction: column; }
+.chip .stripe i { flex: 1; background: var(--c, #9aa9b3); }
+.chip .txt { padding: .2rem .4rem; min-width: 0; overflow-wrap: anywhere; }
+.chip.done { background: #e6ecef; color: var(--soft); }
+.chip.later { border-style: dashed; color: var(--soft); }
+.chip.over .txt { color: #a1283a; font-weight: 600; }
+
 /* utskrift */
 #top .version { border-left: 1px solid var(--thread); padding-left: .75rem; white-space: nowrap; }
 .onlyprint { display: none; }
@@ -183,7 +208,12 @@ dialog .foot .push { margin-left: auto; }
   #top, #banner, dialog, .noprint, .brush, .fill { display: none !important; }
   .onlyprint { display: block; }
   main { max-width: none; padding: 0; gap: 3.5mm; }
-  main.on-vecka, main.on-schema { page: liggande; }
+  main.on-vecka, main.on-schema, main.on-kalender { page: liggande; }
+  .calwrap { overflow: visible; border: 0; }
+  .cal { min-width: 0; }
+  .cal td { height: 20mm; padding: .5mm; }
+  .cal tr, .chip { break-inside: avoid; }
+  .chip { font-size: 8.5pt; }
   h1 { font-size: 17pt; }
   h2 { font-size: 12pt; break-after: avoid; }
   .clothwrap { overflow: visible; border: 0; }

@@ -44,7 +44,7 @@
       `\n\n## Anteckningar\n\n` + (S.notes[key] ? S.notes[key].trim() + '\n' : '');
   }
   function taskFile(t) {
-    return front([['typ', 'engångssak'], ['titel', q(t.title)], ['ansvarig', list(t.who)], ['datum', t.date || ''], ['klar', t.done || ''], ['minuter', t.min == null ? '' : t.min], ['slag', q(t.kind)], ['plats', q(t.place)], ...(t.rest || [])]) + (t.text ? '\n' + t.text.trim() + '\n' : '');
+    return front([['typ', 'engångssak'], ['titel', q(t.title)], ['ansvarig', list(t.who)], ['datum', t.date || ''], ['klar', t.done || ''], ['minuter', t.min == null ? '' : t.min], ['slag', q(t.kind)], ['plats', q(t.place)], ...(t.every ? [['upprepas', M.everyCode(t.every)], ...(t.every.day ? [['månadsdag', t.every.day]] : [])] : []), ...(t.serie ? [['serie', q(t.serie.slice(0, -3))]] : []), ...(t.rest || [])]) + (t.text ? '\n' + t.text.trim() + '\n' : '');
   }
   function serialize(S, today) {
     const out = { [HOME]: homeFile(S) };
@@ -153,12 +153,16 @@
         }
         const n = section(body, 'Anteckningar'); if (n) S.notes[key] = n;
       } else if (path.startsWith('Engångssaker/')) {
-        const mine = ['typ', 'titel', 'ansvarig', 'datum', 'klar', 'minuter', 'slag', 'plats'], file = path.slice(13);
+        const mine = ['typ', 'titel', 'ansvarig', 'datum', 'klar', 'minuter', 'slag', 'plats', 'upprepas', 'månadsdag', 'serie'], file = path.slice(13);
         for (const k of ['datum', 'klar']) if (o[k] && !M.isDate(o[k])) bad.push(`”${o[k]}” i ”${path}” är inte ett datum (ÅÅÅÅ-MM-DD).`);
+        const every = o.upprepas ? M.parseEvery(o.upprepas, +o['månadsdag']) : null;
+        if (o.upprepas && !every) bad.push(`”${o.upprepas}” i ”${path}” är inte ett intervall, skriv till exempel ”1 månad” eller ”2 veckor”.`);
+        if (every && !o.datum) bad.push(`”${path}” upprepas men saknar datum.`);
         S.tasks.push({
           file, title: o.titel || file.slice(0, -3), who: people([].concat(o.ansvarig || []).join('+'), path),
           date: o.datum || '', done: o.klar || '', min: /^\d+$/.test(o.minuter || '') ? +o.minuter : null,
-          kind: o.slag || 'Övrigt', place: o.plats || S.places[0], rest: raw.filter(([k]) => !mine.includes(k)), text: body.trim()
+          kind: o.slag || 'Övrigt', place: o.plats || S.places[0], rest: raw.filter(([k]) => !mine.includes(k)), text: body.trim(),
+          ...(every ? { every } : {}), ...(o.serie ? { serie: o.serie + '.md' } : {})
         });
       }
     }

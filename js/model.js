@@ -193,6 +193,53 @@
     return res;
   }
 
+  /* ---- återkommande engångssaker ----
+     every = { n, unit, day }. day är dagen i månaden, så att den 31:a inte glider till den 28:e efter februari. */
+  const UNITS = { dag: ['dag', 'dagar'], vecka: ['vecka', 'veckor'], månad: ['månad', 'månader'], år: ['år', 'år'] };
+  function step(d, every, k) {
+    const n = every.n * k;
+    if (every.unit === 'dag') return addDays(d, n);
+    if (every.unit === 'vecka') return addDays(d, 7 * n);
+    const m = +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1 + n * (every.unit === 'år' ? 12 : 1), y = Math.floor(m / 12), mo = m % 12;
+    const last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    return `${y}-${pad(mo + 1)}-${pad(Math.min(every.day || +d.slice(8), last))}`;
+  }
+  /* Nästa gång i rytmen efter ett visst datum. */
+  function nextDate(d, every, after) { let k = 1, r; do r = step(d, every, k++); while (r <= after); return r; }
+  /* Kommande gånger inom ett datumspann, utöver den som står på tur. */
+  function coming(t, from, to) {
+    const out = []; if (!t.every || !t.date || t.done) return out;
+    for (let k = 1, d; (d = step(t.date, t.every, k)) <= to; k++) if (d >= from) out.push(d);
+    return out;
+  }
+  function everyText(e) {
+    const ett = e.unit === 'år', v = ett ? 'vart' : 'var';
+    if (e.n === 1) return 'varje ' + e.unit;
+    if (e.n === 2) return (ett ? 'vartannat ' : 'varannan ') + e.unit;
+    const a = [1, 2].includes(e.n % 10) && ![11, 12].includes(e.n % 100) ? ':a ' : ':e ';
+    return `${v} ${e.n}${a}${e.unit}`;
+  }
+  const everyCode = e => `${e.n} ${UNITS[e.unit][e.n === 1 ? 0 : 1]}`;
+  function parseEvery(s, day) {
+    const m = /^(\d+)\s+(\S+)$/.exec(String(s).trim().toLowerCase()), unit = m && Object.keys(UNITS).find(u => UNITS[u].includes(m[2]));
+    return unit && +m[1] > 0 && +m[1] < 1000 ? { n: +m[1], unit, ...(day > 28 && day < 32 ? { day } : {}) } : null;
+  }
+  const withDay = (e, d) => ({ n: e.n, unit: e.unit, ...((e.unit === 'månad' || e.unit === 'år') && +d.slice(8) > 28 ? { day: +d.slice(8) } : {}) });
+  /* Klar en gång: den gången sparas som en egen, klar sak, och den återkommande flyttas fram. */
+  function finishOnce(S, t, done, fileName) {
+    const copy = { ...t, done, serie: t.file, who: t.who.slice(), rest: [] };
+    delete copy.every; copy.file = fileName(S, `${t.title} ${done}`);
+    S.tasks.push(copy);
+    t.date = nextDate(t.date, t.every, done); t.done = '';
+  }
+  /* Ångra en klar gång. Var det den senaste flyttas den återkommande saken tillbaka. */
+  function undoOnce(S, copy) {
+    const live = S.tasks.find(t => t.file === copy.serie && t.every);
+    if (!live) { copy.done = ''; delete copy.serie; return; }
+    S.tasks = S.tasks.filter(t => t !== copy);
+    if (!S.tasks.some(t => t.serie === copy.serie && t.date > copy.date)) live.date = copy.date;
+  }
+
   /* ---- namnbyten slår igenom överallt ---- */
   function renamePerson(S, a, b) {
     const f = who => who.map(p => p === a ? b : p);
@@ -227,6 +274,6 @@
   const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
   const num = n => String(Math.round(n * 10) / 10).replace('.', ',');
 
-  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
+  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, nextDate, coming, everyText, everyCode, parseEvery, withDay, finishOnce, undoOnce, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Model = api;
 })(typeof window === 'undefined' ? globalThis : window);
