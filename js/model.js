@@ -250,13 +250,32 @@
   const ORDER = ['I ordning', 'Lite stökigt', 'Stökigt', 'Mycket stökigt'];
   const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
   /* Från rent till smutsigt (nivå 2) på det antal veckor som är angivet för ytan. */
-  const dirtRaw = (c, today) => c.dirt.level + Math.max(0, daysBetween(c.dirt.at, today)) / 7 * 2 / c.dirt.weeks;
+  /* level är null tills ytan har bedömts första gången. */
+  const dirtRaw = (c, today) => c.dirt.level == null ? 0 : c.dirt.level + Math.max(0, daysBetween(c.dirt.at, today)) / 7 * 2 / c.dirt.weeks;
   const dirtLevel = (c, today) => Math.min(3, Math.floor(dirtRaw(c, today) + .25));
   function careState(c, today) {
-    const dirt = c.dirt ? dirtLevel(c, today) : null, order = c.order ? c.order.level : null;
-    return { dirt, order, guess: !!c.dirt && dirt !== c.dirt.level, worst: Math.max(dirt || 0, order || 0), score: Math.max(c.dirt ? Math.min(3.9, dirtRaw(c, today)) : 0, order || 0) + Math.min(dirt || 0, order || 0) / 10 };
+    const dirt = c.dirt && c.dirt.level != null ? dirtLevel(c, today) : null, order = c.order ? c.order.level : null;
+    return { dirt, order, guess: dirt != null && dirt !== c.dirt.level, fresh: !!(c.dirt && c.dirt.level == null || c.order && c.order.level == null), worst: Math.max(dirt || 0, order || 0), score: Math.max(c.dirt ? Math.min(3.9, dirtRaw(c, today)) : 0, order || 0) + Math.min(dirt || 0, order || 0) / 10 };
   }
   const urgent = (S, today) => S.care.map(c => ({ c, s: careState(c, today) })).filter(x => x.s.worst >= 2).sort((a, b) => b.s.score - a.s.score);
+  /* Rummen som har något smutsigt eller stökigt. Den värsta ytan väger tyngst, sedan hur många de är. */
+  function urgentRooms(S, today) {
+    const by = new Map();
+    for (const x of urgent(S, today)) by.has(x.c.room) ? by.get(x.c.room).push(x) : by.set(x.c.room, [x]);
+    return [...by].map(([room, list]) => ({ room, list, total: S.care.filter(c => c.room === room).length, dirty: list.filter(x => x.s.dirt >= 2).length, messy: list.filter(x => x.s.order >= 2).length, worst: Math.max(...list.map(x => x.s.worst)), min: list.reduce((a, x) => a + x.c.min, 0), score: list[0].s.score + Math.min(1, (list.length - 1) * .2) })).sort((a, b) => b.score - a.score);
+  }
+  /* Rimliga utgångsvärden: hur fort det blir smutsigt, hur lång tid det tar och om det kan bli stökigt. */
+  const IDEAS = ['Hyllor', 'Skåp och lådor', 'Garderober', 'Lampor', 'Fönster', 'Golvlister', 'Dörrar och karmar', 'Element', 'Bakom möbler'];
+  function careGuess(name, room) {
+    const n = name.toLowerCase(), g = (weeks, min, order) => ({ weeks, min, dirt: true, order: !!order || /förråd|vind|källare|garage/i.test(room || '') });
+    if (/låd|skåp|garderob|förvaring|skafferi|byrå/.test(n)) return g(12, 45, true);
+    if (/hyll/.test(n)) return g(4, 15, true);
+    if (/bord|bänk/.test(n)) return g(2, 10, true);
+    if (/fönster/.test(n)) return g(12, 30);
+    if (/bakom|under/.test(n)) return g(8, 20);
+    if (/lamp|list|dörr|karm|element|fläkt/.test(n)) return g(8, 10);
+    return g(4, 10);
+  }
   const careRooms = S => { const all = [...new Set(S.care.map(c => c.room))]; return [...S.rooms.filter(r => all.includes(r)), ...all.filter(r => !S.rooms.includes(r))]; };
   const careKey = c => c.room + '\n' + c.name;
   function rate(c, track, level, today) { c[track].level = level; c[track].at = today; }
@@ -315,6 +334,6 @@
   const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
   const num = n => String(Math.round(n * 10) / 10).replace('.', ',');
 
-  const api = { DIRT, ORDER, daysBetween, dirtLevel, careState, urgent, careRooms, careKey, rate, careDone, renameCare, VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, nextDate, coming, everyText, everyCode, parseEvery, withDay, finishOnce, undoOnce, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
+  const api = { IDEAS, careGuess, urgentRooms, DIRT, ORDER, daysBetween, dirtLevel, careState, urgent, careRooms, careKey, rate, careDone, renameCare, VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, nextDate, coming, everyText, everyCode, parseEvery, withDay, finishOnce, undoOnce, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Model = api;
 })(typeof window === 'undefined' ? globalThis : window);

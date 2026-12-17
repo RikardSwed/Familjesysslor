@@ -47,10 +47,11 @@
   function taskFile(t) {
     return front([['typ', 'engångssak'], ['titel', q(t.title)], ['ansvarig', list(t.who)], ['datum', t.date || ''], ['klar', t.done || ''], ['minuter', t.min == null ? '' : t.min], ['slag', q(t.kind)], ['plats', q(t.place)], ...(t.every ? [['upprepas', M.everyCode(t.every)], ...(t.every.day ? [['månadsdag', t.every.day]] : [])] : []), ...(t.serie ? [['serie', q(t.serie.slice(0, -3))]] : []), ...(t.rest || [])]) + (t.text ? '\n' + t.text.trim() + '\n' : '');
   }
+  const NEW = 'Inte bedömt', isNew = s => (s || '').toLowerCase() === NEW.toLowerCase(), word = (l, x) => x.level == null ? NEW : l[x.level];
   function careFile(S, room) {
     return front([['typ', 'underhåll'], ['rum', q(room)]]) + `\n# ${room}\n\n## Ytor\n\n` +
       table(['Yta', 'Smuts', 'Smuts bedömd', 'Smutsigt på veckor', 'Ordning', 'Ordning bedömd', 'Minuter', 'Senast gjort', 'Planerat', 'Planerat för'], S.care.filter(c => c.room === room).map(c => [c.name,
-        c.dirt ? M.DIRT[c.dirt.level] : '', c.dirt ? c.dirt.at : '', c.dirt ? c.dirt.weeks : '', c.order ? M.ORDER[c.order.level] : '', c.order ? c.order.at : '', c.min, c.last, c.plan ? c.plan.date : '', c.plan && c.plan.who.length ? who(c.plan.who) : ''])) +
+        c.dirt ? word(M.DIRT, c.dirt) : '', c.dirt ? c.dirt.at : '', c.dirt ? c.dirt.weeks : '', c.order ? word(M.ORDER, c.order) : '', c.order ? c.order.at : '', c.min, c.last, c.plan ? c.plan.date : '', c.plan && c.plan.who.length ? who(c.plan.who) : ''])) +
       `\n\nSmuts och ordning är som det var när det senast bedömdes. Appen räknar ut hur smutsigt det är i dag.\n\n## Gjort\n\n` +
       table(['Datum', 'Yta', 'Vem', 'Minuter'], S.careLog.filter(l => l.room === room).map(l => [l.date, l.name, who(l.who), l.min])) + '\n';
   }
@@ -175,8 +176,8 @@
           if (!name) continue;
           if (S.care.some(c => c.room === room && c.name.toLowerCase() === name.toLowerCase())) { bad.push(`Ytan ”${name}” finns två gånger i ”${path}”.`); continue; }
           S.care.push({ room, name, min: int(min, 0), last: day(last),
-            dirt: smuts ? { weeks: int(weeks, 1), level: level(M.DIRT, smuts), at: day(sAt, true) } : null,
-            order: ord ? { level: level(M.ORDER, ord), at: day(oAt, true) } : null,
+            dirt: smuts ? { weeks: int(weeks, 1), ...(isNew(smuts) ? { level: null, at: '' } : { level: level(M.DIRT, smuts), at: day(sAt, true) }) } : null,
+            order: ord ? (isNew(ord) ? { level: null, at: '' } : { level: level(M.ORDER, ord), at: day(oAt, true) }) : null,
             plan: pDate ? { date: day(pDate), who: people(pWho, path) } : null });
         }
         for (const [d, name, w, min] of readTable(section(body, 'Gjort'))) if (d || name) S.careLog.push({ date: day(d, true), room, name, who: people(w, path), min: int(min, 0) });

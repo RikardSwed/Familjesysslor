@@ -44,7 +44,7 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; accent-color: var(--ink)
 .switch::before { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; transition: left .12s; }
 .switch:checked { background: var(--ink); }
 .switch:checked::before { left: 1.3rem; }
-@media (prefers-reduced-motion: reduce) { .switch::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fold::before, .switch::before { transition: none; } }
 label.row { cursor: pointer; }
 .edit.rooms { width: auto; }
 .edit.rooms td, .edit.rooms th { padding-right: 1.75rem; }
@@ -207,7 +207,31 @@ dialog .foot .push { margin-left: auto; }
 .levels button:focus-visible { outline-offset: -4px; outline-color: #8fb3e6; }
 .levels.big { flex-wrap: wrap; }
 .sev { flex: none; width: .9rem; height: 2.2rem; background: var(--lv); }
-.room { display: grid; gap: .5rem; }
+.room { display: grid; }
+.roomhead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; padding: .65rem .75rem; background: var(--cloth); border: 1px solid var(--thread); cursor: pointer; }
+.roomhead:hover { background: var(--hollow); }
+.roomhead h3 { margin: 0; font-size: 1.1rem; font-weight: 700; }
+.roomhead .push { margin-left: auto; }
+.caretable td > input[type=checkbox] { display: block; }
+.roomhead + .clothwrap { border-top: 0; }
+.fold { border: 0; background: none; padding: .2rem 0; font-weight: inherit; text-align: left; display: inline-flex; align-items: center; gap: .55rem; white-space: nowrap; }
+.fold::before { content: ""; width: .5rem; height: .5rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .12s; flex: none; }
+.fold[aria-expanded=true]::before { transform: rotate(45deg) translate(-1px, -1px); }
+.tasks .fold { font-size: .89rem; color: var(--soft); min-width: 6.2rem; }
+.strip { display: inline-flex; gap: 2px; }
+.strip i { width: .7rem; height: 1.1rem; background: var(--lv); }
+.strip .lnew { background: #fff; border: 1px dashed #9aa9b3; }
+.tasks .subrow { padding-left: 3rem; background: var(--hollow); }
+.newbar { display: flex; flex-wrap: wrap; gap: .5rem 2rem; padding: .7rem .75rem; background: #fff8e2; border-bottom: 1px solid var(--thread); }
+dialog.wide { width: min(47rem, calc(100vw - 2rem)); }
+.caretable { width: 100%; border-collapse: collapse; }
+.caretable th, .caretable td { text-align: left; padding: .3rem .6rem .3rem 0; font-weight: 400; }
+.caretable thead th { font-weight: 600; }
+.caretable tbody tr > * { border-top: 1px solid var(--thread); }
+.caretable input[type=number] { width: 4.5rem; padding: .25rem .4rem; }
+.caretable input[type=text] { width: 100%; }
+.caretable .row { flex-wrap: nowrap; }
+input.long { flex: 1; min-width: 14rem; }
 table.care { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; }
 table.care th, table.care td { text-align: left; padding: .5rem .75rem; vertical-align: top; font-weight: 400; }
 table.care thead th { font-weight: 600; padding-bottom: .2rem; }

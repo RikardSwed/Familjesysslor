@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
-  const APP_VERSION = '0.6'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
+  const APP_VERSION = '0.7'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
   const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false, taskView: 'lista' }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
@@ -97,7 +97,7 @@
   /* ---- dialog ---- */
   function dialog(title, build) {
     const d = $('dlg'), draw = () => d.replaceChildren(h('div', { class: 'form' }, h('h2', {}, title), build(draw, () => d.close())));
-    draw(); if (!d.open) d.showModal();
+    d.classList.remove('wide'); draw(); if (!d.open) d.showModal();
   }
   function alertBox(title, text) { dialog(title, (r, close) => [h('p', {}, text), h('div', { class: 'foot' }, btn('Stäng', close, 'main'))]); }
   function confirmBox(title, text, yes, fn) { dialog(title, (r, close) => [h('p', {}, text), h('div', { class: 'foot' }, btn(yes, () => { close(); fn(); }, 'main'), btn('Avbryt', close))]); }
@@ -386,7 +386,6 @@
   /* ---- underhåll ---- */
   const SHORT = { dirt: ['Rent', 'Lite', 'Smutsigt', 'Mycket'], order: ['I ordning', 'Lite', 'Stökigt', 'Mycket'] };
   const LONG = { dirt: M.DIRT, order: M.ORDER };
-  const IDEAS = ['Hyllor', 'Lampor', 'Fönster', 'Golvlister', 'Dörrar och karmar', 'Element', 'Bakom möbler', 'Skåp och lådor'];
   const sel = new Set();
   let bar = {}, undo = null;
   const resetBar = () => bar = { who: [], date: M.todayISO(), what: 'allt', min: null, msg: '' };
@@ -413,33 +412,50 @@
     if (!c[track]) return h('span', { class: 'soft' }, '');
     const cur = st[track], guess = track === 'dirt' && st.guess;
     return h('div', { class: 'rate' }, h('div', { class: 'levels', role: 'group', 'aria-label': `${track === 'dirt' ? 'Smuts' : 'Ordning'}: ${c.name}` }, SHORT[track].map((t, i) => h('button', { type: 'button', class: 'l' + i, title: LONG[track][i], 'aria-label': LONG[track][i], 'aria-pressed': String(i === cur), 'data-k': track + i + M.careKey(c), onclick: () => { undo = null; change(() => M.rate(findCare(c), track, i, M.todayISO())); } }, t))),
-      h('span', { class: 'small soft' }, guess ? 'Appens gissning' : `Bedömt ${ago(c[track].at)}`));
+      h('span', { class: 'small soft' }, cur == null ? 'Inte bedömt än' : guess ? 'Appens gissning' : `Bedömt ${ago(c[track].at)}`));
   }
   const pickBox = (items, label, key) => { const n = items.filter(c => sel.has(M.careKey(c))).length, b = h('input', { type: 'checkbox', class: 'noprint', checked: n > 0 && n === items.length, 'aria-label': label, 'data-k': key, onchange: () => { undo = null; bar.min = null; items.forEach(c => n === items.length ? sel.delete(M.careKey(c)) : sel.add(M.careKey(c))); render(); } }); b.indeterminate = n > 0 && n < items.length; return b; };
   function careView() {
     const s = S(), today = M.todayISO(), keys = new Set(s.care.map(M.careKey));
     for (const k of sel) if (!keys.has(k)) sel.delete(k);
     const head = h('div', { class: 'head' }, h('h1', {}, 'Underhåll'), h('div', { class: 'row noprint' }, btn('Lägg till ytor', () => careDialog(null), 'main'), s.care.length ? printBtn('underhåll') : ''));
-    if (!s.care.length) return [head, h('div', { class: 'empty' }, h('p', {}, 'Här håller du koll på det som behöver städas eller ordnas då och då, till exempel hyllor, lampor och förrådet. Välj ett rum, lägg till ytorna och bedöm hur det ser ut nu. Sedan räknar appen ut när det börjar bli smutsigt igen.')), undoBar()];
-    const top = M.urgent(s, today), shown = top.slice(0, 6), old = s.care.filter(c => c.order && c.order.level < 2 && M.daysBetween(c.order.at, today) > 42);
-    const reason = ({ c, s: st }) => [st.dirt >= 2 && M.DIRT[st.dirt] + (st.guess ? ' (gissning)' : ''), st.order >= 2 && M.ORDER[st.order], c.last ? `gjordes ${ago(c.last)}` : 'inte gjort sedan ytan lades in', c.plan && `planerat ${M.niceDate(c.plan.date)}`].filter(Boolean).join(', ');
+    if (!s.care.length) return [head, h('div', { class: 'empty' }, h('p', {}, 'Här håller du koll på det som behöver städas eller ordnas då och då, till exempel hyllor, lampor och förrådet. Välj ett rum, lägg till ytorna och bedöm sedan hur det ser ut. Sedan räknar appen ut när det börjar bli smutsigt igen.')), undoBar()];
+    const groups = M.urgentRooms(s, today), rooms = M.careRooms(s), old = s.care.filter(c => c.order && c.order.level != null && c.order.level < 2 && M.daysBetween(c.order.at, today) > 42);
+    const closed = new Set(ui.closed || []), flip = r => { closed.has(r) ? closed.delete(r) : closed.add(r); ui.closed = rooms.filter(x => closed.has(x)); keep(); render(); };
+    const reason = ({ c, s: st }) => [st.dirt >= 2 && M.DIRT[st.dirt] + (st.guess ? ' (gissning)' : ''), st.order >= 2 && M.ORDER[st.order], c.last && `gjordes ${ago(c.last)}`, c.plan && `planerat ${M.niceDate(c.plan.date)}`].filter(Boolean).join(', ');
+    const item = (x, sub) => h('li', { class: sub && 'subrow', onclick: e => { if (!e.target.closest('input')) e.currentTarget.querySelector('input').click(); } }, pickBox([x.c], `Välj ${x.c.room}: ${x.c.name}`, 'top' + M.careKey(x.c)), h('i', { class: 'sev l' + x.s.worst }), h('div', { class: 'grow' }, h('strong', {}, sub ? x.c.name : `${x.c.room}: ${x.c.name}`), h('div', { class: 'small soft' }, reason(x))), h('span', { class: 'small soft' }, M.dur(x.c.min)));
+    const group = g => {
+      if (g.list.length === 1) return item(g.list[0]);
+      const isOpen = topOpen.has(g.room), go = () => { isOpen ? topOpen.delete(g.room) : topOpen.add(g.room); render(); };
+      const what = [g.dirty && `${g.dirty} ${g.dirty === 1 ? 'smutsig' : 'smutsiga'}`, g.messy && `${g.messy} ${g.messy === 1 ? 'stökig' : 'stökiga'}`].filter(Boolean).join(', ');
+      return [h('li', { onclick: e => { if (!e.target.closest('input, button')) go(); } }, pickBox(g.list.map(x => x.c), `Välj allt akut i ${g.room}`, 'topr' + g.room), h('i', { class: 'sev l' + g.worst }),
+        h('div', { class: 'grow' }, h('strong', {}, g.room), h('div', { class: 'small soft' }, `${g.list.length === g.total ? 'Hela rummet' : `${g.list.length} av ${g.total} ytor`}: ${what}. Värst är ${g.list[0].c.name}.`)), h('span', { class: 'small soft' }, M.dur(g.min)),
+        h('button', { type: 'button', class: 'fold noprint', 'data-k': 'topf' + g.room, 'aria-expanded': String(isOpen), onclick: go }, isOpen ? 'Dölj ytor' : 'Visa ytor')), isOpen && g.list.map(x => item(x, true))];
+    };
     return [
       head,
       h('section', { class: 'form' }, h('h2', {}, 'Viktigast nu'),
-        shown.length ? h('ul', { class: 'list tasks' }, shown.map(x => h('li', { onclick: e => { if (!e.target.closest('input')) e.currentTarget.querySelector('input').click(); } }, pickBox([x.c], `Välj ${x.c.room}: ${x.c.name}`, 'top' + M.careKey(x.c)), h('i', { class: 'sev l' + x.s.worst }), h('div', { class: 'grow' }, h('strong', {}, `${x.c.room}: ${x.c.name}`), h('div', { class: 'small soft' }, reason(x))), h('span', { class: 'small soft' }, M.dur(x.c.min))))) : h('p', { class: 'empty' }, 'Inget är smutsigt eller stökigt just nu.'),
-        top.length > shown.length ? h('p', { class: 'small soft' }, `Och ${top.length - shown.length} till i listan nedanför.`) : '',
+        groups.length ? h('ul', { class: 'list tasks' }, groups.map(group)) : h('p', { class: 'empty' }, s.care.every(c => M.careState(c, today).fresh) ? 'Bedöm ytorna här nedanför, så visas det viktigaste här.' : 'Inget är smutsigt eller stökigt just nu.'),
         old.length ? h('p', { class: 'small soft' }, `Ordningen har inte bedömts på över sex veckor: ${old.slice(0, 5).map(c => `${c.room}: ${c.name}`).join('; ')}${old.length > 5 ? ` och ${old.length - 5} till` : ''}. Stämmer det fortfarande?`) : ''),
-      h('p', { class: 'soft noprint' }, 'Klicka på hur det ser ut, så sparas det direkt. Smuts ökar sedan av sig själv med tiden, men ordningen ändras bara när du ändrar den.'),
-      ...M.careRooms(s).map(r => {
-        const items = s.care.filter(c => c.room === r), hasD = items.some(c => c.dirt), hasO = items.some(c => c.order);
-        return h('section', { class: 'room' }, h('div', { class: 'head' }, h('label', { class: 'row' }, pickBox(items, `Välj allt i ${r}`, 'room' + r), h('h2', {}, r)), h('div', { class: 'row noprint push' }, link('Lägg till ytor', () => careDialog(null, r)), link('Byt namn', () => roomDialog(r)))),
-          h('div', { class: 'clothwrap' }, h('table', { class: 'care' }, h('thead', {}, h('tr', {}, h('th', { class: 'c1', scope: 'col' }, 'Yta'), h('th', { class: 'c2', scope: 'col' }, hasD ? 'Smuts' : ''), h('th', { class: 'c2', scope: 'col' }, hasO ? 'Ordning' : ''), h('th', { scope: 'col' }, 'Senast gjort'), h('th', { class: 'c3' }))),
-            h('tbody', {}, items.map(c => { const st = M.careState(c, today); return h('tr', { class: sel.has(M.careKey(c)) && 'on' }, h('th', { scope: 'row' }, h('label', { class: 'row pick' }, pickBox([c], `Välj ${c.name}`, 'sel' + M.careKey(c)), h('span', {}, c.name))), h('td', {}, scale(c, 'dirt', st)), h('td', {}, scale(c, 'order', st)),
-              h('td', { class: 'small' }, c.last ? ago(c.last).replace(/^./, x => x.toUpperCase()) : h('span', { class: 'soft' }, '–'), c.plan ? h('div', { class: c.plan.date < today ? 'late' : 'soft' }, `Planerat ${M.niceDate(c.plan.date)}${c.plan.who.length ? ', ' + names(c.plan.who) : ''}`) : ''), h('td', { class: 'noprint' }, link('Ändra', () => careDialog(c), { 'aria-label': `Ändra ${c.name}` }))); })))));
+      h('div', { class: 'head' }, h('h2', {}, 'Alla rum'), h('p', { class: 'soft noprint' }, 'Klicka på hur det ser ut, så sparas det direkt.'),
+        rooms.length > 1 ? h('div', { class: 'push noprint' }, link(closed.size < rooms.length ? 'Fäll ihop alla' : 'Öppna alla', () => { ui.closed = closed.size < rooms.length ? rooms.slice() : []; keep(); render(); }, { 'data-k': 'foldall' })) : ''),
+      ...rooms.map(r => {
+        const items = s.care.filter(c => c.room === r), hasD = items.some(c => c.dirt), hasO = items.some(c => c.order), shut = closed.has(r);
+        const states = items.map(c => M.careState(c, today)), fresh = states.filter(x => x.fresh).length, bad = states.filter(x => x.worst >= 2), g = groups.find(x => x.room === r);
+        const sum = [g ? items.length === 1 ? '1 yta, behöver göras' : `${bad.length} av ${items.length} ytor behöver göras` : fresh < items.length ? `${items.length} ${items.length === 1 ? 'yta' : 'ytor'}, inget akut` : '', fresh && `${fresh} inte ${fresh === 1 ? 'bedömd' : 'bedömda'}`].filter(Boolean).join(', ');
+        const rateNew = track => { const n = items.filter(c => c[track] && c[track].level == null); return n.length > 1 && h('div', { class: 'row' }, h('span', { class: 'small' }, `${track === 'dirt' ? 'Smuts' : 'Ordning'} för ${n.length} obedömda:`), h('div', { class: 'levels', role: 'group' }, SHORT[track].map((t, i) => h('button', { type: 'button', class: 'l' + i, 'aria-label': `Alla obedömda: ${LONG[track][i]}`, 'data-k': 'all' + track + i + r, onclick: () => change(() => n.forEach(c => M.rate(findCare(c), track, i, M.todayISO()))) }, t)))); };
+        const news = !shut && [rateNew('dirt'), rateNew('order')].filter(Boolean);
+        return h('section', { class: 'room' }, h('div', { class: 'roomhead', onclick: e => { if (!e.target.closest('input, button')) flip(r); } }, pickBox(items, `Välj allt i ${r}`, 'room' + r), h('h3', {}, h('button', { type: 'button', class: 'fold', 'data-k': 'fold' + r, 'aria-expanded': String(!shut), onclick: () => flip(r) }, r)),
+            h('span', { class: 'strip', role: 'img', 'aria-label': sum }, states.map(x => x.fresh && !x.worst ? -1 : x.worst).sort((a, b) => b - a).map(l => h('i', { class: l < 0 ? 'lnew' : 'l' + l }))), h('span', { class: 'small soft' }, sum),
+            h('div', { class: 'row noprint push' }, link('Lägg till', () => careDialog(null, r), { 'aria-label': `Lägg till ytor i ${r}` }), link('Ändra alla', () => bulkDialog(r), { 'aria-label': `Ändra alla ytor i ${r}` }), link('Byt namn', () => roomDialog(r), { 'aria-label': `Byt namn på ${r}` }))),
+          shut ? '' : h('div', { class: 'clothwrap' }, news && news.length ? h('div', { class: 'newbar noprint' }, news) : '', h('table', { class: 'care' }, h('thead', {}, h('tr', {}, h('th', { class: 'c1', scope: 'col' }, 'Yta'), h('th', { class: 'c2', scope: 'col' }, hasD ? 'Smuts' : ''), h('th', { class: 'c2', scope: 'col' }, hasO ? 'Ordning' : ''), h('th', { scope: 'col' }, 'Senast gjort'), h('th', { class: 'c3' }))),
+            h('tbody', {}, items.map((c, i) => { const st = states[i]; return h('tr', { class: sel.has(M.careKey(c)) && 'on' }, h('th', { scope: 'row' }, h('label', { class: 'row pick' }, pickBox([c], `Välj ${c.name}`, 'sel' + M.careKey(c)), h('span', {}, c.name, h('span', { class: 'small soft' }, ` ${M.dur(c.min)}`)))), h('td', {}, scale(c, 'dirt', st)), h('td', {}, scale(c, 'order', st)),
+              h('td', { class: 'small' }, c.last ? ago(c.last).replace(/^./, x => x.toUpperCase()) : h('span', { class: 'soft' }, '–'), c.plan ? h('div', { class: c.plan.date < today ? 'late' : 'soft' }, `Planerat ${M.niceDate(c.plan.date)}${c.plan.who.length ? ', ' + names(c.plan.who) : ''}`) : ''), h('td', { class: 'noprint' }, link('Ändra', () => editCare(c), { 'aria-label': `Ändra ${c.name}` }))); })))));
       }),
       logView(), printed(), sel.size ? careBar() : undoBar()
     ];
   }
+  const topOpen = new Set();
   function undoBar() {
     if (!undo) return '';
     return h('div', { class: 'carebar noprint', role: 'status' }, h('span', {}, undo.text), btn('Ångra', () => { const u = undo; undo = null; change(S => { S.care = u.care; S.careLog = u.log; }); }), link('Stäng', () => { undo = null; render(); }));
@@ -482,54 +498,91 @@
     dialog(`Byt namn på ${r}`, (redraw, close) => [h('label', {}, 'Rummets namn', h('input', { type: 'text', value: v, maxlength: 60, oninput: e => v = e.target.value })), S().rooms.includes(r) ? h('p', { class: 'small soft' }, 'Namnet ändras även i schemat.') : '', h('p', { class: 'err', role: 'alert' }, msg),
       h('div', { class: 'foot' }, btn('Spara', () => { const n = M.cleanName(v); if (!n) { msg = 'Skriv ett namn.'; return redraw(); } if (M.taken([...S().rooms, ...M.careRooms(S())], n, r)) { msg = `Det finns redan ett rum som heter ${n}.`; return redraw(); } close(); change(S => M.renameRoom(S, r, n)); }, 'main'), btn('Avbryt', close))]);
   }
-  function careDialog(c, room) {
-    const s = S(), today = M.todayISO(), rooms = [...new Set([...s.rooms, ...M.careRooms(s)])];
+  /* En rad per yta med egna tider. Förslagen kommer från M.careGuess och går att ändra direkt. */
+  function careTable(rows, redraw, rename) {
+    return h('table', { class: 'caretable' }, h('thead', {}, h('tr', {}, ['Yta', 'Blir smutsigt', 'Kan bli stökigt', 'Minuter'].map(t => h('th', { scope: 'col' }, t)), rename ? '' : h('td', {}))),
+      h('tbody', {}, rows.map((r, i) => h('tr', {},
+        h('th', { scope: 'row' }, rename ? h('input', { type: 'text', value: r.name, maxlength: 60, 'aria-label': 'Yta', oninput: e => r.name = e.target.value }) : r.name),
+        h('td', {}, h('div', { class: 'row tight' }, h('input', { type: 'checkbox', checked: r.dirt, 'aria-label': `${r.name} blir smutsigt`, 'data-k': 'rd' + i, onchange: e => { r.dirt = e.target.checked; redraw(); } }), r.dirt ? ['på', h('input', { type: 'number', min: 1, max: 520, value: r.weeks, 'aria-label': `Veckor för ${r.name}`, 'data-k': 'rw' + i, oninput: e => r.weeks = e.target.value }), 'veckor'] : '')),
+        h('td', {}, h('input', { type: 'checkbox', checked: r.order, 'aria-label': `${r.name} kan bli stökigt`, 'data-k': 'ro' + i, onchange: e => { r.order = e.target.checked; } })),
+        h('td', {}, h('input', { type: 'number', min: 0, max: 1440, value: r.min, 'aria-label': `Minuter för ${r.name}`, 'data-k': 'rm' + i, oninput: e => r.min = e.target.value })),
+        rename ? '' : h('td', {}, link('Ta bort', () => { rows.splice(i, 1); redraw(); }, { 'aria-label': `Ta bort ${r.name}` }))))));
+  }
+  function careError(rows) {
+    for (const r of rows) {
+      if (!r.dirt && !r.order) return `${r.name}: välj om ytan blir smutsig, stökig eller båda.`;
+      const w = +r.weeks, m = +r.min;
+      if (r.dirt && !(Number.isInteger(w) && w >= 1 && w <= 520)) return `${r.name}: skriv antal veckor som ett heltal, minst 1.`;
+      if (r.min === '' || !(Number.isInteger(m) && m >= 0 && m <= 1440)) return `${r.name}: skriv minuterna som ett heltal.`;
+    }
+    return '';
+  }
+  /* För över raden till ytan. Bedömningar som redan finns behålls. */
+  function applyCare(x, r) {
+    x.min = +r.min;
+    x.dirt = !r.dirt ? null : x.dirt ? { ...x.dirt, weeks: +r.weeks } : { weeks: +r.weeks, level: null, at: '' };
+    x.order = !r.order ? null : x.order || { level: null, at: '' };
+  }
+  const wide = on => $('dlg').classList.toggle('wide', on);
+  function careDialog(_, room) {
+    const s = S(), rooms = [...new Set([...s.rooms, ...M.careRooms(s)])];
     for (const r of ['Kök', 'Badrum', 'Förråd']) if (!M.taken(rooms, r)) rooms.push(r);
-    const st = c ? M.careState(c, today) : {}, v = { room: c ? c.room : room || rooms[0], newRoom: '', text: c ? c.name : '', ideas: [], dirt: c ? !!c.dirt : true, order: c ? !!c.order : false, weeks: c && c.dirt ? c.dirt.weeks : 4, min: c ? c.min : 10, last: c ? c.last : '', dl: c && c.dirt ? st.dirt : null, ol: c && c.order ? st.order : null, dTouch: false, oTouch: false };
-    let msg = '';
-    const pickLevel = (track, cur, fn) => h('div', { class: 'levels big', role: 'group' }, LONG[track].map((t, i) => h('button', { type: 'button', class: 'l' + i, 'data-k': 'lv' + track + i, 'aria-pressed': String(i === cur), onclick: () => fn(i) }, t)));
-    dialog(c ? `Ändra ${c.name}` : 'Lägg till ytor', (redraw, close) => {
-      const r = v.room === '+' ? M.cleanName(v.newRoom) : v.room, ideas = IDEAS.filter(x => !s.care.some(y => y.room === r && y.name.toLowerCase() === x.toLowerCase()));
-      return [
-        h('div', { class: 'pair' }, h('label', {}, 'Rum', h('select', { 'data-k': 'croom', onchange: e => { v.room = e.target.value; redraw(); } }, rooms.map(x => opt(x, x, v.room)), opt('+', 'Nytt rum', v.room))), v.room === '+' ? h('label', {}, 'Rummets namn', h('input', { type: 'text', value: v.newRoom, maxlength: 60, oninput: e => v.newRoom = e.target.value })) : ''),
-        c ? h('label', {}, 'Yta', h('input', { type: 'text', value: v.text, maxlength: 60, 'data-k': 'ctext', oninput: e => v.text = e.target.value })) : [
-          ideas.length ? h('div', { class: 'field' }, 'Välj ytor', h('div', { class: 'row tight' }, ideas.map(x => h('button', { type: 'button', class: 'pickchip', 'aria-pressed': String(v.ideas.includes(x)), onclick: () => { v.ideas = v.ideas.includes(x) ? v.ideas.filter(y => y !== x) : [...v.ideas, x]; redraw(); } }, x)))) : '',
-          h('label', {}, 'Egna ytor, med komma mellan', h('input', { type: 'text', value: v.text, maxlength: 400, placeholder: 'Till exempel Bokhyllan, Översta hyllan', 'data-k': 'ctext', oninput: e => v.text = e.target.value })),
-          h('p', { class: 'small soft' }, 'Det du väljer här nedanför gäller alla ytor du lägger till nu. Du kan ändra dem en och en sedan.')],
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.dirt, 'data-k': 'cd', onchange: e => { v.dirt = e.target.checked; redraw(); } }), 'Blir smutsigt eller dammigt med tiden'),
-        v.dirt ? h('div', { class: 'sub' }, h('label', { class: 'row' }, 'Blir smutsigt på ungefär', h('input', { type: 'number', min: 1, max: 520, value: v.weeks, 'data-k': 'cweeks', oninput: e => v.weeks = e.target.value }), 'veckor'), h('div', { class: 'field' }, 'Hur är det nu?', pickLevel('dirt', v.dl, i => { v.dl = i; v.dTouch = true; redraw(); }))) : '',
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.order, 'data-k': 'co', onchange: e => { v.order = e.target.checked; redraw(); } }), 'Kan bli stökigt'),
-        v.order ? h('div', { class: 'sub' }, h('div', { class: 'field' }, 'Hur är det nu?', pickLevel('order', v.ol, i => { v.ol = i; v.oTouch = true; redraw(); }))) : '',
-        h('div', { class: 'pair' }, h('label', {}, 'Minuter per yta', h('input', { type: 'number', min: 0, max: 1440, value: v.min, 'data-k': 'cm', oninput: e => v.min = e.target.value })), h('label', {}, 'Gjordes senast (om du vet)', h('input', { type: 'date', value: v.last, 'data-k': 'clast', onchange: e => v.last = e.target.value }))),
-        h('p', { class: 'err', role: 'alert' }, msg),
-        h('div', { class: 'foot' }, btn(c ? 'Spara' : 'Lägg till', () => {
-          const fail = m => { msg = m; redraw(); }, all = [...s.rooms, ...M.careRooms(S())];
-          let rm = v.room === '+' ? M.cleanName(v.newRoom) : v.room; if (!rm) return fail('Skriv vad rummet heter.');
-          rm = all.find(x => x.toLowerCase() === rm.toLowerCase()) || rm;
-          const list = []; for (const n of [...v.ideas, ...(c ? [v.text] : v.text.split(/[,\n]/))].map(M.cleanName)) if (n && !M.taken(list, n)) list.push(n);
-          const weeks = Math.round(+v.weeks), min = Math.round(+v.min);
-          if (!list.length) return fail(c ? 'Skriv vad ytan heter.' : 'Välj eller skriv minst en yta.');
-          const dup = list.find(n => S().care.some(x => x.room === rm && x.name.toLowerCase() === n.toLowerCase() && !(c && M.careKey(x) === M.careKey(c)))); if (dup) return fail(`${dup} finns redan i ${rm}.`);
-          if (!v.dirt && !v.order) return fail('Välj om ytan blir smutsig, stökig eller båda.');
-          if (v.dirt && !(weeks >= 1 && weeks <= 520)) return fail('Skriv antal veckor som ett heltal, minst 1.');
-          if (!(min >= 0 && min <= 1440)) return fail('Skriv minuterna som ett heltal.');
-          if (v.last > today) return fail('Datumet för senast gjort ligger framåt i tiden.');
-          const newLast = v.last && v.last !== (c ? c.last : '');
-          if (v.dirt && v.dl == null && !v.last) return fail('Välj hur smutsigt det är nu, eller fyll i när det gjordes senast.');
-          if (v.order && v.ol == null) return fail('Välj hur stökigt det är nu.');
-          close(); undo = null; change(S => {
-            const old = c && S.care.find(x => M.careKey(x) === M.careKey(c));
-            for (const n of list) {
-              const x = old || { room: rm, name: n, last: '', dirt: null, order: null, plan: null };
-              if (old) M.renameCare(S, old, n, rm); else S.care.push(x);
-              x.dirt = !v.dirt ? null : v.dTouch ? { weeks, level: v.dl, at: today } : newLast || !x.dirt ? { weeks, level: 0, at: v.last } : x.dirt.weeks === weeks ? x.dirt : { ...x.dirt, weeks };
-              x.order = !v.order ? null : v.oTouch || !x.order ? { level: v.ol, at: today } : x.order;
-              x.min = min; x.last = v.last;
-            }
-          });
-        }, 'main'), btn('Avbryt', close), c ? btn('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Ytan försvinner härifrån. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => S.care = S.care.filter(x => M.careKey(x) !== M.careKey(c)))), 'push') : '')
-      ];
-    });
+    const v = { room: room || rooms[0], newRoom: '', text: '', rows: [] }; let msg = '';
+    const roomName = () => { const n = v.room === '+' ? M.cleanName(v.newRoom) : v.room; return rooms.find(x => x.toLowerCase() === n.toLowerCase()) || n; };
+    const exists = n => s.care.some(y => y.room === roomName() && y.name.toLowerCase() === n.toLowerCase());
+    const addRow = n => { if (n && !exists(n) && !M.taken(v.rows.map(r => r.name), n)) v.rows.push({ name: n, ...M.careGuess(n, roomName()) }); };
+    const takeText = () => { v.text.split(/[,\n]/).map(M.cleanName).forEach(addRow); v.text = ''; };
+    dialog('Lägg till ytor', (redraw, close) => [
+      h('div', { class: 'pair' }, h('label', {}, 'Rum', h('select', { 'data-k': 'croom', onchange: e => { v.room = e.target.value; redraw(); } }, rooms.map(x => opt(x, x, v.room)), opt('+', 'Nytt rum', v.room))), v.room === '+' ? h('label', {}, 'Rummets namn', h('input', { type: 'text', value: v.newRoom, maxlength: 60, oninput: e => v.newRoom = e.target.value })) : ''),
+      h('div', { class: 'field' }, 'Välj ytor', h('div', { class: 'row tight' }, M.IDEAS.filter(x => !exists(x)).map(x => { const on = v.rows.some(r => r.name === x); return h('button', { type: 'button', class: 'pickchip', 'aria-pressed': String(on), onclick: () => { if (on) v.rows = v.rows.filter(r => r.name !== x); else addRow(x); redraw(); } }, x); }))),
+      h('form', { class: 'row', onsubmit: e => { e.preventDefault(); takeText(); redraw(); const i = document.querySelector('#dlg [data-k=ctext]'); if (i) i.focus(); } }, h('input', { type: 'text', class: 'long', value: v.text, maxlength: 400, placeholder: 'Egen yta, till exempel Tv-bänken', 'aria-label': 'Egen yta', 'data-k': 'ctext', oninput: e => v.text = e.target.value }), h('button', { class: 'btn' }, 'Lägg i listan')),
+      v.rows.length ? [careTable(v.rows, redraw), h('p', { class: 'small soft' }, 'Tiderna är förslag. Hur smutsigt eller stökigt det är bedömer du sedan direkt på sidan.')] : '',
+      h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn(v.rows.length > 1 ? `Spara ${v.rows.length} ytor` : 'Spara', () => {
+        const fail = m => { msg = m; redraw(); }, rm = roomName();
+        if (!rm) return fail('Skriv vad rummet heter.');
+        takeText(); v.rows = v.rows.filter(r => !exists(r.name));
+        if (!v.rows.length) return fail('Välj eller skriv minst en yta som inte redan finns i rummet.');
+        const e = careError(v.rows); if (e) return fail(e);
+        close(); undo = null; if (ui.closed) { ui.closed = ui.closed.filter(x => x !== rm); keep(); }
+        change(S => v.rows.forEach(r => { const x = { room: rm, name: r.name, min: 0, last: '', dirt: null, order: null, plan: null }; applyCare(x, r); S.care.push(x); }));
+      }, 'main'), btn('Avbryt', close))
+    ]); wide(true);
+  }
+  function bulkDialog(room) {
+    const items = S().care.filter(c => c.room === room), rows = items.map(c => ({ key: M.careKey(c), name: c.name, dirt: !!c.dirt, order: !!c.order, weeks: c.dirt ? c.dirt.weeks : M.careGuess(c.name, room).weeks, min: c.min })); let msg = '';
+    dialog(`Ändra ytor i ${room}`, (redraw, close) => [
+      h('div', { class: 'row' }, btn('Fyll i förslag', () => { rows.forEach(r => Object.assign(r, M.careGuess(r.name, room))); redraw(); }), h('span', { class: 'small soft' }, 'Sätter rimliga tider, och stökigt bara för sådant som hyllor, skåp och lådor.')),
+      careTable(rows, redraw, true), h('p', { class: 'small soft' }, 'Bedömningar du redan har gjort ligger kvar. Tar du bort bocken för stökigt försvinner bedömningen av ordningen för den ytan.'), h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn('Spara', () => {
+        const fail = m => { msg = m; redraw(); }; rows.forEach(r => r.name = M.cleanName(r.name));
+        if (rows.some(r => !r.name)) return fail('Alla ytor måste ha ett namn.');
+        const dup = rows.find((r, i) => M.taken(rows.slice(0, i).map(x => x.name), r.name)); if (dup) return fail(`${dup.name} finns två gånger.`);
+        const e = careError(rows); if (e) return fail(e);
+        close(); undo = null; change(S => {
+          const pairs = rows.map(r => [S.care.find(c => M.careKey(c) === r.key), r]).filter(p => p[0]), logs = S.careLog.filter(l => l.room === room).map(l => [l, pairs.find(p => p[0].name === l.name)]);
+          for (const [l, p] of logs) if (p) l.name = p[1].name;
+          for (const [x, r] of pairs) { x.name = r.name; applyCare(x, r); }
+        });
+      }, 'main'), btn('Avbryt', close))
+    ]); wide(true);
+  }
+  function editCare(c) {
+    const s = S(), today = M.todayISO(), rooms = [...new Set([...s.rooms, ...M.careRooms(s)])], row = { name: c.name, dirt: !!c.dirt, order: !!c.order, weeks: c.dirt ? c.dirt.weeks : M.careGuess(c.name, c.room).weeks, min: c.min };
+    let rm = c.room, last = c.last, msg = '';
+    dialog(`Ändra ${c.name}`, (redraw, close) => [
+      careTable([row], redraw, true),
+      h('div', { class: 'pair' }, h('label', {}, 'Rum', h('select', { onchange: e => rm = e.target.value }, rooms.map(x => opt(x, x, rm)))), h('label', {}, 'Gjordes senast', h('input', { type: 'date', value: last, 'data-k': 'clast', onchange: e => last = e.target.value }))),
+      h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn('Spara', () => {
+        const fail = m => { msg = m; redraw(); }; row.name = M.cleanName(row.name);
+        if (!row.name) return fail('Skriv vad ytan heter.');
+        if (S().care.some(x => x.room === rm && x.name.toLowerCase() === row.name.toLowerCase() && M.careKey(x) !== M.careKey(c))) return fail(`${row.name} finns redan i ${rm}.`);
+        const e = careError([row]); if (e) return fail(e);
+        if (last > today) return fail('Datumet för senast gjort ligger framåt i tiden.');
+        close(); undo = null; change(S => { const x = S.care.find(x => M.careKey(x) === M.careKey(c)); if (!x) return; M.renameCare(S, x, row.name, rm); applyCare(x, row); if (last && last !== c.last && x.dirt) { x.dirt.level = 0; x.dirt.at = last; } x.last = last; });
+      }, 'main'), btn('Avbryt', close), btn('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Ytan försvinner härifrån. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => S.care = S.care.filter(x => M.careKey(x) !== M.careKey(c)))), 'push'))
+    ]); wide(true);
   }
 
   /* ---- statistik ---- */
