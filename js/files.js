@@ -32,7 +32,7 @@
     const all = M.entries(S, start, days[6]), t = M.totals(S, all), at = {};
     for (const e of all) if (e.type === 'chore') (at[e.name] || (at[e.name] = {}))[e.date] = e;
     const devs = days.flatMap(d => S.chores.filter(c => S.dev[d] && S.dev[d][c.name]).map(c => { const v = S.dev[d][c.name]; return [d, c.name, v.who.length ? who(v.who) : NONE, v.min == null ? '' : v.min, v.note]; }));
-    const done = all.filter(e => e.type === 'task');
+    const done = all.filter(e => e.type === 'task'), cared = all.filter(e => e.type === 'care');
     const w = M.week(start);
     return front([['typ', 'vecka'], ['år', w.y], ['vecka', w.w], ['från', start], ['till', days[6]],
       ...S.people.flatMap(p => [[q(p + ' minuter'), Math.round(t.people[p].min)], [q(p + ' antal'), Math.round(t.people[p].n * 10) / 10]])]) +
@@ -40,11 +40,19 @@
       table(['Syssla', ...days.map((d, i) => `${M.DAYS[i]} ${M.shortDate(d)}`)], S.chores.filter(c => at[c.name]).map(c => [c.name, ...days.map(d => { const e = at[c.name][d]; return !e ? '' : e.who.length ? who(e.who) + (e.status === 'plan' ? '' : ' *') : NONE; })])) +
       `\n\nTabellen ovanför skapas av appen. \`*\` betyder att det blev annorlunda än planen.\n` +
       (done.length ? `\n## Engångssaker som blev klara\n\n` + done.map(e => `- ${e.name} (${who(e.who)}, ${e.min} min)`).join('\n') + '\n' : '') +
+      (cared.length ? `\n## Underhåll som gjordes\n\n` + cared.map(e => `- ${e.name} (${who(e.who)}, ${e.min} min)`).join('\n') + '\n' : '') +
       `\n## Avvikelser\n\n` + table(['Datum', 'Syssla', 'Vem', 'Minuter', 'Notering'], devs) +
       `\n\n## Anteckningar\n\n` + (S.notes[key] ? S.notes[key].trim() + '\n' : '');
   }
   function taskFile(t) {
     return front([['typ', 'engångssak'], ['titel', q(t.title)], ['ansvarig', list(t.who)], ['datum', t.date || ''], ['klar', t.done || ''], ['minuter', t.min == null ? '' : t.min], ['slag', q(t.kind)], ['plats', q(t.place)], ...(t.every ? [['upprepas', M.everyCode(t.every)], ...(t.every.day ? [['månadsdag', t.every.day]] : [])] : []), ...(t.serie ? [['serie', q(t.serie.slice(0, -3))]] : []), ...(t.rest || [])]) + (t.text ? '\n' + t.text.trim() + '\n' : '');
+  }
+  function careFile(S, room) {
+    return front([['typ', 'underhåll'], ['rum', q(room)]]) + `\n# ${room}\n\n## Ytor\n\n` +
+      table(['Yta', 'Smuts', 'Smuts bedömd', 'Smutsigt på veckor', 'Ordning', 'Ordning bedömd', 'Minuter', 'Senast gjort', 'Planerat', 'Planerat för'], S.care.filter(c => c.room === room).map(c => [c.name,
+        c.dirt ? M.DIRT[c.dirt.level] : '', c.dirt ? c.dirt.at : '', c.dirt ? c.dirt.weeks : '', c.order ? M.ORDER[c.order.level] : '', c.order ? c.order.at : '', c.min, c.last, c.plan ? c.plan.date : '', c.plan && c.plan.who.length ? who(c.plan.who) : ''])) +
+      `\n\nSmuts och ordning är som det var när det senast bedömdes. Appen räknar ut hur smutsigt det är i dag.\n\n## Gjort\n\n` +
+      table(['Datum', 'Yta', 'Vem', 'Minuter'], S.careLog.filter(l => l.room === room).map(l => [l.date, l.name, who(l.who), l.min])) + '\n';
   }
   function serialize(S, today) {
     const out = { [HOME]: homeFile(S) };
@@ -53,6 +61,12 @@
     if (S.plans.length) for (let d = M.monday(S.plans[0].from); d <= M.addDays(M.monday(today), 7); d = M.addDays(d, 7)) keys.add(M.weekKey(d));
     for (const k of keys) out[`Veckor/${k}.md`] = weekFile(S, k);
     for (const t of S.tasks) out[`Engångssaker/${t.file}`] = taskFile(t);
+    const used = new Set();
+    for (const room of new Set([...S.care, ...S.careLog].map(x => x.room))) {
+      const base = room.replace(/[\\/:*?"<>|#^\[\]]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '').trim() || 'Rum';
+      let n = 1, f = base; while (used.has(f.toLowerCase())) f = `${base} ${++n}`;
+      used.add(f.toLowerCase()); out[`Underhåll/${f}.md`] = careFile(S, room);
+    }
     return out;
   }
   function taskFileName(S, title, except) {
@@ -100,7 +114,7 @@
     return rows.slice(2);
   }
   function parse(files) {
-    const bad = [], S = { people: [], kids: [], places: [], rooms: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [] };
+    const bad = [], S = { people: [], kids: [], places: [], rooms: [], chores: [], plans: [], dev: {}, notes: {}, tasks: [], care: [], careLog: [] };
     if (!files[HOME]) return { S: null, bad: [`Filen ”${HOME}” saknas.`] };
     const { o: meta, body: home } = readFront(files[HOME]);
     S.v = +meta.version || 1;
@@ -152,6 +166,20 @@
           (S.dev[d] || (S.dev[d] = {}))[name] = { who: new RegExp('^' + NONE + '$', 'i').test(w) ? [] : people(w, path), min: m, note: note || '' };
         }
         const n = section(body, 'Anteckningar'); if (n) S.notes[key] = n;
+      } else if (path.startsWith('Underhåll/')) {
+        const room = o.rum || path.slice(10, -3);
+        const level = (list, txt) => { const i = list.findIndex(x => x.toLowerCase() === txt.toLowerCase()); if (i < 0) bad.push(`”${txt}” i ”${path}” ska vara något av: ${list.join(', ')}.`); return Math.max(0, i); };
+        const day = (txt, need) => { if ((txt || need) && !M.isDate(txt)) bad.push(`”${txt || ''}” i ”${path}” är inte ett datum (ÅÅÅÅ-MM-DD).`); return txt || ''; };
+        const int = (txt, min) => { if (!/^\d+$/.test(txt || '') || +txt < min) bad.push(`”${txt || ''}” i ”${path}” ska vara ett heltal.`); return +txt || min; };
+        for (const [name, smuts, sAt, weeks, ord, oAt, min, last, pDate, pWho] of readTable(section(body, 'Ytor'))) {
+          if (!name) continue;
+          if (S.care.some(c => c.room === room && c.name.toLowerCase() === name.toLowerCase())) { bad.push(`Ytan ”${name}” finns två gånger i ”${path}”.`); continue; }
+          S.care.push({ room, name, min: int(min, 0), last: day(last),
+            dirt: smuts ? { weeks: int(weeks, 1), level: level(M.DIRT, smuts), at: day(sAt, true) } : null,
+            order: ord ? { level: level(M.ORDER, ord), at: day(oAt, true) } : null,
+            plan: pDate ? { date: day(pDate), who: people(pWho, path) } : null });
+        }
+        for (const [d, name, w, min] of readTable(section(body, 'Gjort'))) if (d || name) S.careLog.push({ date: day(d, true), room, name, who: people(w, path), min: int(min, 0) });
       } else if (path.startsWith('Engångssaker/')) {
         const mine = ['typ', 'titel', 'ansvarig', 'datum', 'klar', 'minuter', 'slag', 'plats', 'upprepas', 'månadsdag', 'serie'], file = path.slice(13);
         for (const k of ['datum', 'klar']) if (o[k] && !M.isDate(o[k])) bad.push(`”${o[k]}” i ”${path}” är inte ett datum (ÅÅÅÅ-MM-DD).`);
@@ -199,6 +227,7 @@
     const typ = readFront(text).o.typ;
     if (path.startsWith('Schema/')) return typ === 'schema';
     if (path.startsWith('Veckor/')) return typ === 'vecka' && /^Veckor\/\d{4} v\d{2}\.md$/.test(path);
+    if (path.startsWith('Underhåll/')) return typ === 'underhåll';
     return path.startsWith('Engångssaker/') && typ === 'engångssak';
   }
   const api = { HOME, serialize, parse, merge, ours, taskFileName };

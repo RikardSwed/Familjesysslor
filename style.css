@@ -197,6 +197,34 @@ dialog .foot .push { margin-left: auto; }
 .chip.later { border-style: dashed; color: var(--soft); }
 .chip.over .txt { color: #a1283a; font-weight: 600; }
 
+/* underhåll: en ton som mörknar med nivån */
+.l0 { --lv: #e3e9ec; --lt: var(--ink); } .l1 { --lv: #b9c5cd; --lt: var(--ink); } .l2 { --lv: #5a6b78; --lt: #fff; } .l3 { --lv: #18242f; --lt: #fff; }
+.levels { display: inline-flex; border: 1px solid #9aa9b3; border-radius: 4px; overflow: hidden; background: #fff; }
+.levels button { border: 0; background: none; padding: .3rem .6rem; font-size: .89rem; color: var(--soft); white-space: nowrap; }
+.levels button + button { border-left: 1px solid var(--thread); }
+.levels button:hover { color: var(--ink); background: var(--hollow); }
+.levels button[aria-pressed=true] { background: var(--lv); color: var(--lt); font-weight: 600; }
+.levels button:focus-visible { outline-offset: -4px; outline-color: #8fb3e6; }
+.levels.big { flex-wrap: wrap; }
+.sev { flex: none; width: .9rem; height: 2.2rem; background: var(--lv); }
+.room { display: grid; gap: .5rem; }
+table.care { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; }
+table.care th, table.care td { text-align: left; padding: .5rem .75rem; vertical-align: top; font-weight: 400; }
+table.care thead th { font-weight: 600; padding-bottom: .2rem; }
+table.care tbody tr + tr > * { border-top: 1px solid var(--thread); }
+table.care tr.on > * { background: #e9eff7; }
+table.care .c2 { width: 19.5rem; } table.care .c3 { width: 5rem; }
+.rate { display: grid; gap: .15rem; justify-items: start; }
+.pick { flex-wrap: nowrap; padding-top: .25rem; }
+.carebar { position: sticky; bottom: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .9rem 1.1rem; background: #fff; border: 2px solid var(--ink); border-radius: 6px; }
+.carebar .err { flex-basis: 100%; }
+.sub { display: grid; gap: .8rem; padding-left: 1.75rem; }
+.form label.row { display: flex; } .form label.check { display: flex; }
+.row.tight { gap: .4rem; }
+.pickchip { border: 1px solid #9aa9b3; background: #fff; border-radius: 4px; padding: .3rem .65rem; }
+.pickchip[aria-pressed=true] { background: var(--ink); color: #fff; }
+.chip.care { background: var(--hollow); }
+
 /* utskrift */
 #top .version { border-left: 1px solid var(--thread); padding-left: .75rem; white-space: nowrap; }
 .onlyprint { display: none; }
@@ -208,7 +236,10 @@ dialog .foot .push { margin-left: auto; }
   #top, #banner, dialog, .noprint, .brush, .fill { display: none !important; }
   .onlyprint { display: block; }
   main { max-width: none; padding: 0; gap: 3.5mm; }
-  main.on-vecka, main.on-schema, main.on-kalender { page: liggande; }
+  main.on-vecka, main.on-schema, main.on-kalender, main.on-underhall { page: liggande; }
+  table.care { min-width: 0; }
+  table.care th, table.care td { padding: 1mm 2mm; }
+  table.care tr, .room { break-inside: avoid; }
   .calwrap { overflow: visible; border: 0; }
   .cal { min-width: 0; }
   .cal td { height: 20mm; padding: .5mm; }

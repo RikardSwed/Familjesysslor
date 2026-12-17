@@ -16,7 +16,7 @@
     ['Ta ut soporna', 'Övrigt', 10]
   ];
   /* Sysslor som görs rum för rum. Varje rum är en egen syssla, ”Röja upp: Hall”, och räknas för sig. */
-  const VERSION = 3;
+  const VERSION = 4;
   const ROOMS = ['Vardagsrum', 'Sovrum', 'Barnens rum', 'Hall'];
   const ROOM_MIN = { 'Röja upp': { 'Vardagsrum': 10, 'Sovrum': 5, 'Barnens rum': 10, 'Hall': 5 }, 'Städa golv': { 'Vardagsrum': 15, 'Sovrum': 10, 'Barnens rum': 10, 'Hall': 5 } };
   const roomMin = (g, r) => (ROOM_MIN[g] || {})[r] || 10;
@@ -53,6 +53,7 @@
     if (!S || S.v >= VERSION) return S;
     if (!(S.v >= 2)) splitRows(S);
     S.kids = S.kids || [];
+    S.care = S.care || []; S.careLog = S.careLog || [];
     S.v = VERSION;
     return S;
   }
@@ -113,6 +114,7 @@
   function renameRoom(S, a, b) {
     for (const c of S.chores.filter(c => c.room === a)) { renameChore(S, c.name, c.group + ': ' + b); c.room = b; }
     S.rooms = S.rooms.map(r => r === a ? b : r);
+    for (const x of [...S.care, ...S.careLog]) if (x.room === a) x.room = b;
   }
   const chore = (S, name) => S.chores.find(c => c.name === name);
   const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
@@ -160,6 +162,7 @@
     const out = [];
     for (let d = from; d <= to; d = addDays(d, 1)) out.push(...dayEntries(S, d));
     for (const t of S.tasks) if (t.done && t.done >= from && t.done <= to) out.push(taskEntry(t));
+    for (const l of S.careLog) if (l.date >= from && l.date <= to) out.push({ type: 'care', date: l.date, name: l.room + ': ' + l.name, cat: l.room, who: l.who, plan: l.who, status: 'plan', min: l.min, note: '' });
     return out;
   }
   /* En vanlig vecka enligt schemat: udda och jämn vecka väger hälften var. */
@@ -240,6 +243,41 @@
     if (!S.tasks.some(t => t.serie === copy.serie && t.date > copy.date)) live.date = copy.date;
   }
 
+  /* ---- underhåll: ytor med smuts och ordning ----
+     care = { room, name, min, last, dirt: { weeks, level, at }, order: { level, at }, plan: { date, who } }
+     Nivåerna går från 0 till 3. Smutsen växer av sig själv från den senaste bedömningen, ordningen gör det inte. */
+  const DIRT = ['Rent', 'Lite smutsigt', 'Smutsigt', 'Mycket smutsigt'];
+  const ORDER = ['I ordning', 'Lite stökigt', 'Stökigt', 'Mycket stökigt'];
+  const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+  /* Från rent till smutsigt (nivå 2) på det antal veckor som är angivet för ytan. */
+  const dirtRaw = (c, today) => c.dirt.level + Math.max(0, daysBetween(c.dirt.at, today)) / 7 * 2 / c.dirt.weeks;
+  const dirtLevel = (c, today) => Math.min(3, Math.floor(dirtRaw(c, today) + .25));
+  function careState(c, today) {
+    const dirt = c.dirt ? dirtLevel(c, today) : null, order = c.order ? c.order.level : null;
+    return { dirt, order, guess: !!c.dirt && dirt !== c.dirt.level, worst: Math.max(dirt || 0, order || 0), score: Math.max(c.dirt ? Math.min(3.9, dirtRaw(c, today)) : 0, order || 0) + Math.min(dirt || 0, order || 0) / 10 };
+  }
+  const urgent = (S, today) => S.care.map(c => ({ c, s: careState(c, today) })).filter(x => x.s.worst >= 2).sort((a, b) => b.s.score - a.s.score);
+  const careRooms = S => { const all = [...new Set(S.care.map(c => c.room))]; return [...S.rooms.filter(r => all.includes(r)), ...all.filter(r => !S.rooms.includes(r))]; };
+  const careKey = c => c.room + '\n' + c.name;
+  function rate(c, track, level, today) { c[track].level = level; c[track].at = today; }
+  /* what: 'allt', 'smuts' eller 'ordning'. Minuterna fördelas efter ytornas egna tider. */
+  function careDone(S, items, who, date, what, total) {
+    const sum = items.reduce((a, c) => a + c.min, 0); let left = total;
+    items.forEach((c, i) => {
+      const min = total == null ? c.min : i === items.length - 1 ? left : Math.min(left, Math.round(sum ? total * c.min / sum : total / items.length));
+      if (total != null) left -= min;
+      if (c.dirt && (what !== 'ordning' || !c.order) && date >= c.dirt.at) rate(c, 'dirt', 0, date);
+      if (c.order && (what !== 'smuts' || !c.dirt) && date >= c.order.at) rate(c, 'order', 0, date);
+      if (date > (c.last || '')) c.last = date;
+      c.plan = null;
+      S.careLog.push({ date, room: c.room, name: c.name, who: order(S, who), min });
+    });
+  }
+  function renameCare(S, c, name, room) {
+    for (const l of S.careLog) if (l.room === c.room && l.name === c.name) { l.name = name; l.room = room; }
+    c.name = name; c.room = room;
+  }
+
   /* ---- namnbyten slår igenom överallt ---- */
   function renamePerson(S, a, b) {
     const f = who => who.map(p => p === a ? b : p);
@@ -247,10 +285,13 @@
     for (const p of S.plans) for (const row of Object.values(p.cells)) for (const c of row) if (c) { c.u = f(c.u); c.j = f(c.j); }
     for (const day of Object.values(S.dev)) for (const dv of Object.values(day)) dv.who = f(dv.who);
     for (const t of S.tasks) t.who = f(t.who);
+    for (const l of S.careLog) l.who = f(l.who);
+    for (const c of S.care) if (c.plan) c.plan.who = f(c.plan.who);
   }
   function personUsed(S, p) {
     return S.plans.some(pl => Object.values(pl.cells).some(r => r.some(c => c && (c.u.includes(p) || c.j.includes(p))))) ||
-      Object.values(S.dev).some(d => Object.values(d).some(v => v.who.includes(p))) || S.tasks.some(t => t.who.includes(p));
+      Object.values(S.dev).some(d => Object.values(d).some(v => v.who.includes(p))) || S.tasks.some(t => t.who.includes(p)) ||
+      S.careLog.some(l => l.who.includes(p)) || S.care.some(c => c.plan && c.plan.who.includes(p));
   }
   function renameChore(S, a, b) {
     chore(S, a).name = b;
@@ -274,6 +315,6 @@
   const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
   const num = n => String(Math.round(n * 10) / 10).replace('.', ',');
 
-  const api = { VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, nextDate, coming, everyText, everyCode, parseEvery, withDay, finishOnce, undoOnce, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
+  const api = { DIRT, ORDER, daysBetween, dirtLevel, careState, urgent, careRooms, careKey, rate, careDone, renameCare, VERSION, upgrade, groups, addRoomChore, renameRoom, nightOf, kidOf, addKid, nextDate, coming, everyText, everyCode, parseEvery, withDay, finishOnce, undoOnce, renameKid, removeKid, DAYS, DAYS_LONG, MONTHS, CATS, KINDS, todayISO, isDate, addDays, dow, monday, week, weekKey, weekStart, niceDate, shortDate, fresh, chore, same, order, planAt, planFrom, setCell, plannedWho, entry, setDev, dayEntries, entries, typicalWeek, totals, renamePerson, personUsed, renameChore, removeChore, cleanName, taken, dur, num };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Model = api;
 })(typeof window === 'undefined' ? globalThis : window);

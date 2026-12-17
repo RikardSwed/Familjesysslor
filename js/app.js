@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const M = window.Model, F = window.Files, St = window.Store;
-  const APP_VERSION = '0.5'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
+  const APP_VERSION = '0.6'; /* Ändras även i index.html (?v=), så att webbläsaren hämtar nya filer. */
   const $ = id => document.getElementById(id);
   const UI = 'familjesysslor.vy';
   const ui = Object.assign({ tab: 'vecka', who: 'alla', period: 'plan', unit: 'tid', scope: 'allt', view: 'alla', place: 'alla', from: '', to: '', planFrom: '', stamp: '', brush: null, rooms: false, taskView: 'lista' }, (() => { try { return JSON.parse(localStorage.getItem(UI)) || {}; } catch (e) { return {}; } })());
@@ -60,7 +60,7 @@
   }
 
   /* ---- ramen ---- */
-  const TABS = [['vecka', 'Veckan'], ['saker', 'Engångssaker'], ['statistik', 'Statistik'], ['schema', 'Grundschema'], ['installningar', 'Inställningar']];
+  const TABS = [['vecka', 'Veckan'], ['saker', 'Engångssaker'], ['underhall', 'Underhåll'], ['statistik', 'Statistik'], ['schema', 'Grundschema'], ['installningar', 'Inställningar']];
   function drawTop() {
     const st = St.status, box = h('div', { class: 'folder' });
     if (st === 'ok') box.append(`Sparas i mappen ${St.folder}`);
@@ -89,7 +89,7 @@
     const wrap = document.querySelector('.clothwrap'), sx = wrap ? wrap.scrollLeft : 0;
     drawTop();
     $('main').className = 'on-' + (!S() ? 'start' : ui.tab === 'saker' && ui.taskView === 'kalender' ? 'kalender' : ui.tab);
-    $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
+    $('main').replaceChildren(...[].concat(!S() ? start() : ({ vecka: weekView, saker: tasksView, underhall: careView, statistik: statsView, schema: planView, installningar: settingsView }[ui.tab] || weekView)()).filter(Boolean));
     const w2 = document.querySelector('.clothwrap'); if (w2) { w2.scrollLeft = sx; followDays(w2); }
     if (k && !$('dlg').open) { const el = [...document.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (el) el.focus({ preventScroll: true }); }
   }
@@ -189,6 +189,7 @@
         }, c => c.name),
       h('div', { class: 'legend small soft' }, h('span', { class: 'noprint' }, 'Klicka på en ruta när något blev annorlunda.'), h('span', {}, h('i', { class: 'mark' }), 'Ändrat mot planen'), h('span', {}, h('i', { class: 'mark skip' }), 'Blev inte av')),
       tasks.length ? h('section', { class: 'form' }, h('h2', {}, 'Engångssaker den här veckan'), taskList(tasks)) : '',
+      carePlans(monday, days[6], true).length ? h('section', { class: 'form' }, h('h2', {}, 'Planerat underhåll'), planList(carePlans(monday, days[6], true))) : '',
       printed()
     ];
   }
@@ -319,13 +320,16 @@
     let weeks = 4; while (M.addDays(start, weeks * 7).slice(0, 7) === month) weeks++;
     const end = M.addDays(start, weeks * 7 - 1), at = {}, put = (d, x) => { if (d >= start && d <= end) (at[d] || (at[d] = [])).push(x); };
     for (const t of list) { if (t.done || t.date) put(t.done || t.date, { t, st: t.done ? 'done' : t.date < today ? 'over' : 'todo' }); for (const d of M.coming(t, start, end)) put(d, { t, st: 'later' }); }
-    const chip = ({ t, st }, d) => {
+    const chip = ({ t, st, p }, d) => {
+      if (p) return h('button', { type: 'button', class: 'chip care' + (d < today ? ' over' : ''), 'data-k': 'cal' + d + p.room + p.who, title: `Underhåll. ${planText(p)}, ${p.who.length ? names(p.who) : 'ingen vald'}`, onclick: () => goPlan(p) },
+        h('span', { class: 'stripe' }, p.who.length ? p.who.map(x => h('i', { class: color(x) })) : h('i', {})), h('span', { class: 'txt' }, planText(p)));
       const what = { done: 'klar', over: 'skulle varit klar', todo: 'att göra', later: 'kommande gång' }[st];
       return h('button', { type: 'button', class: 'chip ' + st, 'data-k': 'cal' + d + t.file, title: `${t.title}, ${names(t.who) === 'Ingen' ? 'ingen vald' : names(t.who)}, ${what}`, 'aria-label': `${t.title}, ${names(t.who) === 'Ingen' ? 'ingen vald' : names(t.who)}, ${what}`, onclick: () => taskDialog(t) },
         h('span', { class: 'stripe' }, t.who.length ? t.who.map(p => h('i', { class: color(p) })) : h('i', {})), h('span', { class: 'txt' }, (st === 'done' ? '✓ ' : '') + t.title));
     };
     const day = d => h('td', { class: (d.slice(0, 7) !== month ? 'out ' : '') + (d === today ? 'today-cell' : ''), onclick: e => { if (!e.target.closest('button')) taskDialog(null, false, d); } },
       h('button', { type: 'button', class: 'num', 'data-k': 'day' + d, 'aria-label': `Lägg till ${M.niceDate(d)}`, onclick: () => taskDialog(null, false, d) }, +d.slice(8)), (at[d] || []).map(x => chip(x, d)));
+    if (ui.place === 'alla') for (const p of carePlans(start, end)) put(p.date, { p });
     const loose = list.filter(t => !t.done && !t.date);
     return [
       h('div', { class: 'head' }, h('h2', { class: 'month' }, `${big(M.MONTHS[+month.slice(5) - 1])} ${month.slice(0, 4)}`), h('div', { class: 'row noprint' }, btn('Förra', () => move(-1), '', { 'data-k': 'mprev' }), btn('Nästa', () => move(1), '', { 'data-k': 'mnext' }), month !== today.slice(0, 7) && btn('Den här månaden', () => { month = today.slice(0, 7); render(); })),
@@ -379,17 +383,166 @@
     ]);
   }
 
+  /* ---- underhåll ---- */
+  const SHORT = { dirt: ['Rent', 'Lite', 'Smutsigt', 'Mycket'], order: ['I ordning', 'Lite', 'Stökigt', 'Mycket'] };
+  const LONG = { dirt: M.DIRT, order: M.ORDER };
+  const IDEAS = ['Hyllor', 'Lampor', 'Fönster', 'Golvlister', 'Dörrar och karmar', 'Element', 'Bakom möbler', 'Skåp och lådor'];
+  const sel = new Set();
+  let bar = {}, undo = null;
+  const resetBar = () => bar = { who: [], date: M.todayISO(), what: 'allt', min: null, msg: '' };
+  resetBar();
+  function ago(d) {
+    const n = M.daysBetween(d, M.todayISO());
+    if (n <= 0) return 'i dag'; if (n === 1) return 'i går'; if (n < 14) return `för ${n} dagar sedan`; if (n < 84) return `för ${Math.floor(n / 7)} veckor sedan`;
+    return n < 730 ? `för ${Math.round(n / 30.4)} månader sedan` : `för ${Math.floor(n / 365)} år sedan`;
+  }
+  /* Planerat underhåll, samlat per dag, rum och person. late: ta även med försenat om veckan är den som pågår. */
+  function carePlans(from, to, late) {
+    const out = [], today = M.todayISO();
+    for (const c of S().care) if (c.plan && c.plan.date <= to && (c.plan.date >= from || late && from <= today && today <= to)) {
+      const p = out.find(x => x.date === c.plan.date && x.room === c.room && M.same(x.who, c.plan.who));
+      if (p) p.items.push(c); else out.push({ date: c.plan.date, room: c.room, who: c.plan.who, items: [c] });
+    }
+    return out.sort((a, b) => a.date < b.date ? -1 : 1);
+  }
+  const planText = p => `${p.room}: ${p.items.map(c => c.name).join(', ')}`;
+  function goPlan(p) { sel.clear(); p.items.forEach(c => sel.add(M.careKey(c))); resetBar(); bar.who = p.who.slice(); ui.tab = 'underhall'; keep(); render(); }
+  const planList = list => h('ul', { class: 'list tasks' }, list.map(p => h('li', { onclick: e => { if (!e.target.closest('button')) goPlan(p); } }, h('div', { class: 'grow' }, h('button', { type: 'button', class: 'title', onclick: () => goPlan(p) }, planText(p))), h('span', { class: 'small ' + (p.date < M.todayISO() ? 'late' : 'soft') }, M.niceDate(p.date)), h('div', { class: 'row small' }, tags(p.who)))));
+  const findCare = c => S().care.find(x => M.careKey(x) === M.careKey(c));
+  function scale(c, track, st) {
+    if (!c[track]) return h('span', { class: 'soft' }, '');
+    const cur = st[track], guess = track === 'dirt' && st.guess;
+    return h('div', { class: 'rate' }, h('div', { class: 'levels', role: 'group', 'aria-label': `${track === 'dirt' ? 'Smuts' : 'Ordning'}: ${c.name}` }, SHORT[track].map((t, i) => h('button', { type: 'button', class: 'l' + i, title: LONG[track][i], 'aria-label': LONG[track][i], 'aria-pressed': String(i === cur), 'data-k': track + i + M.careKey(c), onclick: () => { undo = null; change(() => M.rate(findCare(c), track, i, M.todayISO())); } }, t))),
+      h('span', { class: 'small soft' }, guess ? 'Appens gissning' : `Bedömt ${ago(c[track].at)}`));
+  }
+  const pickBox = (items, label, key) => { const n = items.filter(c => sel.has(M.careKey(c))).length, b = h('input', { type: 'checkbox', class: 'noprint', checked: n > 0 && n === items.length, 'aria-label': label, 'data-k': key, onchange: () => { undo = null; bar.min = null; items.forEach(c => n === items.length ? sel.delete(M.careKey(c)) : sel.add(M.careKey(c))); render(); } }); b.indeterminate = n > 0 && n < items.length; return b; };
+  function careView() {
+    const s = S(), today = M.todayISO(), keys = new Set(s.care.map(M.careKey));
+    for (const k of sel) if (!keys.has(k)) sel.delete(k);
+    const head = h('div', { class: 'head' }, h('h1', {}, 'Underhåll'), h('div', { class: 'row noprint' }, btn('Lägg till ytor', () => careDialog(null), 'main'), s.care.length ? printBtn('underhåll') : ''));
+    if (!s.care.length) return [head, h('div', { class: 'empty' }, h('p', {}, 'Här håller du koll på det som behöver städas eller ordnas då och då, till exempel hyllor, lampor och förrådet. Välj ett rum, lägg till ytorna och bedöm hur det ser ut nu. Sedan räknar appen ut när det börjar bli smutsigt igen.')), undoBar()];
+    const top = M.urgent(s, today), shown = top.slice(0, 6), old = s.care.filter(c => c.order && c.order.level < 2 && M.daysBetween(c.order.at, today) > 42);
+    const reason = ({ c, s: st }) => [st.dirt >= 2 && M.DIRT[st.dirt] + (st.guess ? ' (gissning)' : ''), st.order >= 2 && M.ORDER[st.order], c.last ? `gjordes ${ago(c.last)}` : 'inte gjort sedan ytan lades in', c.plan && `planerat ${M.niceDate(c.plan.date)}`].filter(Boolean).join(', ');
+    return [
+      head,
+      h('section', { class: 'form' }, h('h2', {}, 'Viktigast nu'),
+        shown.length ? h('ul', { class: 'list tasks' }, shown.map(x => h('li', { onclick: e => { if (!e.target.closest('input')) e.currentTarget.querySelector('input').click(); } }, pickBox([x.c], `Välj ${x.c.room}: ${x.c.name}`, 'top' + M.careKey(x.c)), h('i', { class: 'sev l' + x.s.worst }), h('div', { class: 'grow' }, h('strong', {}, `${x.c.room}: ${x.c.name}`), h('div', { class: 'small soft' }, reason(x))), h('span', { class: 'small soft' }, M.dur(x.c.min))))) : h('p', { class: 'empty' }, 'Inget är smutsigt eller stökigt just nu.'),
+        top.length > shown.length ? h('p', { class: 'small soft' }, `Och ${top.length - shown.length} till i listan nedanför.`) : '',
+        old.length ? h('p', { class: 'small soft' }, `Ordningen har inte bedömts på över sex veckor: ${old.slice(0, 5).map(c => `${c.room}: ${c.name}`).join('; ')}${old.length > 5 ? ` och ${old.length - 5} till` : ''}. Stämmer det fortfarande?`) : ''),
+      h('p', { class: 'soft noprint' }, 'Klicka på hur det ser ut, så sparas det direkt. Smuts ökar sedan av sig själv med tiden, men ordningen ändras bara när du ändrar den.'),
+      ...M.careRooms(s).map(r => {
+        const items = s.care.filter(c => c.room === r), hasD = items.some(c => c.dirt), hasO = items.some(c => c.order);
+        return h('section', { class: 'room' }, h('div', { class: 'head' }, h('label', { class: 'row' }, pickBox(items, `Välj allt i ${r}`, 'room' + r), h('h2', {}, r)), h('div', { class: 'row noprint push' }, link('Lägg till ytor', () => careDialog(null, r)), link('Byt namn', () => roomDialog(r)))),
+          h('div', { class: 'clothwrap' }, h('table', { class: 'care' }, h('thead', {}, h('tr', {}, h('th', { class: 'c1', scope: 'col' }, 'Yta'), h('th', { class: 'c2', scope: 'col' }, hasD ? 'Smuts' : ''), h('th', { class: 'c2', scope: 'col' }, hasO ? 'Ordning' : ''), h('th', { scope: 'col' }, 'Senast gjort'), h('th', { class: 'c3' }))),
+            h('tbody', {}, items.map(c => { const st = M.careState(c, today); return h('tr', { class: sel.has(M.careKey(c)) && 'on' }, h('th', { scope: 'row' }, h('label', { class: 'row pick' }, pickBox([c], `Välj ${c.name}`, 'sel' + M.careKey(c)), h('span', {}, c.name))), h('td', {}, scale(c, 'dirt', st)), h('td', {}, scale(c, 'order', st)),
+              h('td', { class: 'small' }, c.last ? ago(c.last).replace(/^./, x => x.toUpperCase()) : h('span', { class: 'soft' }, '–'), c.plan ? h('div', { class: c.plan.date < today ? 'late' : 'soft' }, `Planerat ${M.niceDate(c.plan.date)}${c.plan.who.length ? ', ' + names(c.plan.who) : ''}`) : ''), h('td', { class: 'noprint' }, link('Ändra', () => careDialog(c), { 'aria-label': `Ändra ${c.name}` }))); })))));
+      }),
+      logView(), printed(), sel.size ? careBar() : undoBar()
+    ];
+  }
+  function undoBar() {
+    if (!undo) return '';
+    return h('div', { class: 'carebar noprint', role: 'status' }, h('span', {}, undo.text), btn('Ångra', () => { const u = undo; undo = null; change(S => { S.care = u.care; S.careLog = u.log; }); }), link('Stäng', () => { undo = null; render(); }));
+  }
+  function careBar() {
+    const items = S().care.filter(c => sel.has(M.careKey(c))), today = M.todayISO(), both = items.some(c => c.dirt && c.order), sum = items.reduce((a, c) => a + c.min, 0);
+    const act = (text, fn) => { const u = JSON.parse(JSON.stringify({ care: S().care, log: S().careLog })); u.text = text; sel.clear(); undo = u; const b = bar; resetBar(); change(S => fn(S, b)); };
+    const fail = m => { bar.msg = m; render(); }, live = S => items.map(c => S.care.find(x => M.careKey(x) === M.careKey(c))).filter(Boolean), n = items.length === 1 ? items[0].name : `${items.length} ytor`;
+    return h('div', { class: 'carebar noprint', role: 'region', 'aria-label': 'Valda ytor' },
+      h('strong', {}, items.length === 1 ? `${items[0].room}: ${items[0].name}` : `${items.length} ytor valda`),
+      whoPick(bar.who, w => { bar.who = w; bar.msg = ''; render(); }, 'cw'),
+      h('input', { type: 'date', value: bar.date, 'aria-label': 'Datum', 'data-k': 'cdate', onchange: e => { if (e.target.value) bar.date = e.target.value; bar.msg = ''; } }),
+      h('label', { class: 'row' }, h('input', { type: 'number', min: 0, max: 1440, value: bar.min == null ? sum : bar.min, 'aria-label': 'Minuter totalt', 'data-k': 'cmin', oninput: e => bar.min = e.target.value === '' ? null : Math.min(1440, Math.max(0, Math.round(+e.target.value))) }), 'min'),
+      both ? seg('Gjort', [['allt', 'Städat och ordnat'], ['smuts', 'Bara städat'], ['ordning', 'Bara ordnat']], bar.what, v => { bar.what = v; render(); }) : '',
+      h('div', { class: 'row push' },
+        btn('Markera som gjort', () => {
+          if (!bar.who.length) return fail('Välj vem som gjorde det.');
+          if (bar.date > today) return fail('Datumet ligger framåt i tiden. Välj Planera in, eller ändra datumet.');
+          act(`${n} markerat som gjort.`, (S, b) => M.careDone(S, live(S), b.who, b.date, both ? b.what : 'allt', b.min));
+        }, 'main'),
+        btn('Planera in', () => {
+          if (bar.date < today) return fail('Datumet har redan varit. Välj ett datum framåt.');
+          act(`${n} planerat till ${M.niceDate(bar.date)}. Det syns i kalendern.`, (S, b) => live(S).forEach(c => c.plan = { date: b.date, who: b.who.slice() }));
+        }),
+        items.some(c => c.plan) ? btn('Ta bort planering', () => act(`Planeringen för ${n} är borttagen.`, S => live(S).forEach(c => c.plan = null))) : '',
+        link('Avmarkera', () => { sel.clear(); resetBar(); render(); })),
+      h('p', { class: 'err', role: 'alert' }, bar.msg));
+  }
+  function logView() {
+    const log = S().careLog.slice().sort((a, b) => a.date < b.date ? 1 : -1); if (!log.length) return '';
+    return h('section', { class: 'form noprint' }, h('h2', {}, 'Senast gjort'), h('ul', { class: 'list' }, log.slice(0, 8).map(l => h('li', {}, h('div', { class: 'grow' }, `${l.room}: ${l.name}`), h('span', { class: 'small soft' }, `${M.niceDate(l.date)}${yearOf(l.date)}, ${M.dur(l.min)}`), h('div', { class: 'row small' }, tags(l.who)),
+      h('span', { class: 'small' }, link('Ta bort', () => confirmBox('Ta bort ur statistiken?', `${l.room}: ${l.name}, ${M.niceDate(l.date)}. Bedömningen av ytan ändras inte.`, 'Ta bort', () => change(S => {
+        const i = S.careLog.findIndex(x => x.date === l.date && x.room === l.room && x.name === l.name && M.same(x.who, l.who) && x.min === l.min); if (i < 0) return;
+        S.careLog.splice(i, 1); const c = S.care.find(x => x.room === l.room && x.name === l.name);
+        if (c && c.last === l.date) c.last = S.careLog.filter(x => x.room === l.room && x.name === l.name).map(x => x.date).sort().pop() || '';
+      }))))))));
+  }
+  function roomDialog(r) {
+    let v = r, msg = '';
+    dialog(`Byt namn på ${r}`, (redraw, close) => [h('label', {}, 'Rummets namn', h('input', { type: 'text', value: v, maxlength: 60, oninput: e => v = e.target.value })), S().rooms.includes(r) ? h('p', { class: 'small soft' }, 'Namnet ändras även i schemat.') : '', h('p', { class: 'err', role: 'alert' }, msg),
+      h('div', { class: 'foot' }, btn('Spara', () => { const n = M.cleanName(v); if (!n) { msg = 'Skriv ett namn.'; return redraw(); } if (M.taken([...S().rooms, ...M.careRooms(S())], n, r)) { msg = `Det finns redan ett rum som heter ${n}.`; return redraw(); } close(); change(S => M.renameRoom(S, r, n)); }, 'main'), btn('Avbryt', close))]);
+  }
+  function careDialog(c, room) {
+    const s = S(), today = M.todayISO(), rooms = [...new Set([...s.rooms, ...M.careRooms(s)])];
+    for (const r of ['Kök', 'Badrum', 'Förråd']) if (!M.taken(rooms, r)) rooms.push(r);
+    const st = c ? M.careState(c, today) : {}, v = { room: c ? c.room : room || rooms[0], newRoom: '', text: c ? c.name : '', ideas: [], dirt: c ? !!c.dirt : true, order: c ? !!c.order : false, weeks: c && c.dirt ? c.dirt.weeks : 4, min: c ? c.min : 10, last: c ? c.last : '', dl: c && c.dirt ? st.dirt : null, ol: c && c.order ? st.order : null, dTouch: false, oTouch: false };
+    let msg = '';
+    const pickLevel = (track, cur, fn) => h('div', { class: 'levels big', role: 'group' }, LONG[track].map((t, i) => h('button', { type: 'button', class: 'l' + i, 'data-k': 'lv' + track + i, 'aria-pressed': String(i === cur), onclick: () => fn(i) }, t)));
+    dialog(c ? `Ändra ${c.name}` : 'Lägg till ytor', (redraw, close) => {
+      const r = v.room === '+' ? M.cleanName(v.newRoom) : v.room, ideas = IDEAS.filter(x => !s.care.some(y => y.room === r && y.name.toLowerCase() === x.toLowerCase()));
+      return [
+        h('div', { class: 'pair' }, h('label', {}, 'Rum', h('select', { 'data-k': 'croom', onchange: e => { v.room = e.target.value; redraw(); } }, rooms.map(x => opt(x, x, v.room)), opt('+', 'Nytt rum', v.room))), v.room === '+' ? h('label', {}, 'Rummets namn', h('input', { type: 'text', value: v.newRoom, maxlength: 60, oninput: e => v.newRoom = e.target.value })) : ''),
+        c ? h('label', {}, 'Yta', h('input', { type: 'text', value: v.text, maxlength: 60, 'data-k': 'ctext', oninput: e => v.text = e.target.value })) : [
+          ideas.length ? h('div', { class: 'field' }, 'Välj ytor', h('div', { class: 'row tight' }, ideas.map(x => h('button', { type: 'button', class: 'pickchip', 'aria-pressed': String(v.ideas.includes(x)), onclick: () => { v.ideas = v.ideas.includes(x) ? v.ideas.filter(y => y !== x) : [...v.ideas, x]; redraw(); } }, x)))) : '',
+          h('label', {}, 'Egna ytor, med komma mellan', h('input', { type: 'text', value: v.text, maxlength: 400, placeholder: 'Till exempel Bokhyllan, Översta hyllan', 'data-k': 'ctext', oninput: e => v.text = e.target.value })),
+          h('p', { class: 'small soft' }, 'Det du väljer här nedanför gäller alla ytor du lägger till nu. Du kan ändra dem en och en sedan.')],
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.dirt, 'data-k': 'cd', onchange: e => { v.dirt = e.target.checked; redraw(); } }), 'Blir smutsigt eller dammigt med tiden'),
+        v.dirt ? h('div', { class: 'sub' }, h('label', { class: 'row' }, 'Blir smutsigt på ungefär', h('input', { type: 'number', min: 1, max: 520, value: v.weeks, 'data-k': 'cweeks', oninput: e => v.weeks = e.target.value }), 'veckor'), h('div', { class: 'field' }, 'Hur är det nu?', pickLevel('dirt', v.dl, i => { v.dl = i; v.dTouch = true; redraw(); }))) : '',
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.order, 'data-k': 'co', onchange: e => { v.order = e.target.checked; redraw(); } }), 'Kan bli stökigt'),
+        v.order ? h('div', { class: 'sub' }, h('div', { class: 'field' }, 'Hur är det nu?', pickLevel('order', v.ol, i => { v.ol = i; v.oTouch = true; redraw(); }))) : '',
+        h('div', { class: 'pair' }, h('label', {}, 'Minuter per yta', h('input', { type: 'number', min: 0, max: 1440, value: v.min, 'data-k': 'cm', oninput: e => v.min = e.target.value })), h('label', {}, 'Gjordes senast (om du vet)', h('input', { type: 'date', value: v.last, 'data-k': 'clast', onchange: e => v.last = e.target.value }))),
+        h('p', { class: 'err', role: 'alert' }, msg),
+        h('div', { class: 'foot' }, btn(c ? 'Spara' : 'Lägg till', () => {
+          const fail = m => { msg = m; redraw(); }, all = [...s.rooms, ...M.careRooms(S())];
+          let rm = v.room === '+' ? M.cleanName(v.newRoom) : v.room; if (!rm) return fail('Skriv vad rummet heter.');
+          rm = all.find(x => x.toLowerCase() === rm.toLowerCase()) || rm;
+          const list = []; for (const n of [...v.ideas, ...(c ? [v.text] : v.text.split(/[,\n]/))].map(M.cleanName)) if (n && !M.taken(list, n)) list.push(n);
+          const weeks = Math.round(+v.weeks), min = Math.round(+v.min);
+          if (!list.length) return fail(c ? 'Skriv vad ytan heter.' : 'Välj eller skriv minst en yta.');
+          const dup = list.find(n => S().care.some(x => x.room === rm && x.name.toLowerCase() === n.toLowerCase() && !(c && M.careKey(x) === M.careKey(c)))); if (dup) return fail(`${dup} finns redan i ${rm}.`);
+          if (!v.dirt && !v.order) return fail('Välj om ytan blir smutsig, stökig eller båda.');
+          if (v.dirt && !(weeks >= 1 && weeks <= 520)) return fail('Skriv antal veckor som ett heltal, minst 1.');
+          if (!(min >= 0 && min <= 1440)) return fail('Skriv minuterna som ett heltal.');
+          if (v.last > today) return fail('Datumet för senast gjort ligger framåt i tiden.');
+          const newLast = v.last && v.last !== (c ? c.last : '');
+          if (v.dirt && v.dl == null && !v.last) return fail('Välj hur smutsigt det är nu, eller fyll i när det gjordes senast.');
+          if (v.order && v.ol == null) return fail('Välj hur stökigt det är nu.');
+          close(); undo = null; change(S => {
+            const old = c && S.care.find(x => M.careKey(x) === M.careKey(c));
+            for (const n of list) {
+              const x = old || { room: rm, name: n, last: '', dirt: null, order: null, plan: null };
+              if (old) M.renameCare(S, old, n, rm); else S.care.push(x);
+              x.dirt = !v.dirt ? null : v.dTouch ? { weeks, level: v.dl, at: today } : newLast || !x.dirt ? { weeks, level: 0, at: v.last } : x.dirt.weeks === weeks ? x.dirt : { ...x.dirt, weeks };
+              x.order = !v.order ? null : v.oTouch || !x.order ? { level: v.ol, at: today } : x.order;
+              x.min = min; x.last = v.last;
+            }
+          });
+        }, 'main'), btn('Avbryt', close), c ? btn('Ta bort', () => confirmBox(`Ta bort ${c.name}?`, 'Ytan försvinner härifrån. Det som redan är gjort finns kvar i statistiken.', 'Ta bort', () => change(S => S.care = S.care.filter(x => M.careKey(x) !== M.careKey(c)))), 'push') : '')
+      ];
+    });
+  }
+
   /* ---- statistik ---- */
   function statsView() {
-    const s = S(), today = M.todayISO(), first = [...(s.plans[0] ? [s.plans[0].from] : []), ...Object.keys(s.dev), ...s.tasks.filter(t => t.done).map(t => t.done)].sort()[0] || today;
+    const s = S(), today = M.todayISO(), first = [...(s.plans[0] ? [s.plans[0].from] : []), ...Object.keys(s.dev), ...s.tasks.filter(t => t.done).map(t => t.done), ...s.careLog.map(l => l.date)].sort()[0] || today;
     const P = { plan: 'En vanlig vecka', vecka: 'Den här veckan', manad: 'Den här månaden', fyra: 'Senaste fyra veckorna', allt: 'Sedan start', eget: 'Egen period' };
     if (!P[ui.period]) ui.period = 'plan';
     let from = { vecka: M.monday(today), manad: today.slice(0, 8) + '01', fyra: M.addDays(today, -27), allt: first }[ui.period], to = today;
     if (ui.period === 'eget') { if (!M.isDate(ui.from)) ui.from = first; if (!M.isDate(ui.to)) ui.to = today; from = ui.from; to = ui.to; }
     if (to > today) to = today;
-    const typical = ui.period === 'plan', tasksOnly = !typical && ui.scope === 'engang';
+    const typical = ui.period === 'plan', only = !typical && { engang: 'task', underhall: 'care' }[ui.scope];
     let list = typical ? M.typicalWeek(s, M.planAt(s, ui.stamp === today && ui.planFrom > today ? ui.planFrom : today) || s.plans[0]) : from <= to ? M.entries(s, from, to) : [];
-    if (!typical && ui.scope !== 'allt') list = list.filter(e => e.type === (ui.scope === 'vardag' ? 'chore' : 'task'));
+    if (!typical && ui.scope !== 'allt') list = list.filter(e => e.type === (only || 'chore'));
     if (ui.view !== 'alla' && !s.people.includes(ui.view)) ui.view = 'alla';
     const t = M.totals(s, list, !ui.rooms), unit = ui.unit, people = ui.view === 'alla' ? s.people : [ui.view];
     const rows = [...t.rows.values()].filter(r => people.some(p => r.people[p].n));
@@ -397,14 +550,14 @@
     const up = f => { f(); keep(); render(); };
     const gone = [[t.changed, 'bytte person'], [t.extra, 'gjordes utöver planen'], [t.skipped, 'blev inte av']].filter(x => x[0]).map(x => `${x[0]} ${x[1]}`).join(', ');
     return [
-      h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('span', { class: 'onlyprint soft' }, [P[ui.period], ui.view !== 'alla' && `bara ${ui.view}`, !typical && ui.scope !== 'allt' && (ui.scope === 'vardag' ? 'bara vardagssysslor' : 'bara engångssaker')].filter(Boolean).join(', ')), h('select', { class: 'noprint', 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
+      h('div', { class: 'head' }, h('h1', {}, 'Statistik'), h('span', { class: 'onlyprint soft' }, [P[ui.period], ui.view !== 'alla' && `bara ${ui.view}`, !typical && ui.scope !== 'allt' && ({ engang: 'bara engångssaker', underhall: 'bara underhåll' }[ui.scope] || 'bara vardagssysslor')].filter(Boolean).join(', ')), h('select', { class: 'noprint', 'aria-label': 'Period', 'data-k': 'period', onchange: e => up(() => { ui.period = e.target.value; open.clear(); }) }, Object.entries(P).map(([k, v]) => opt(k, v, ui.period))),
         ui.period === 'eget' ? h('div', { class: 'row noprint' }, h('input', { type: 'date', value: ui.from, 'aria-label': 'Från', 'data-k': 'sf', onchange: e => up(() => ui.from = e.target.value) }), 'till', h('input', { type: 'date', value: ui.to, 'aria-label': 'Till', 'data-k': 'st', onchange: e => up(() => ui.to = e.target.value) })) : '',
-        h('div', { class: 'row push noprint' }, tasksOnly ? '' : roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)), printBtn('statistik'))),
-      h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. ${tasksOnly ? 'Engångssaker räknas när de är bockade som klara.' : 'Planen räknas som gjord om inget annat är noterat.'}`),
-        h('div', { class: 'push noprint' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker']], typical ? 'vardag' : ui.scope, v => up(() => { ui.scope = v; if (typical && v !== 'vardag') ui.period = 'allt'; open.clear(); })))),
-      !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : tasksOnly ? 'Inga engångssaker är bockade som klara under den här perioden.' : 'Det finns inget att räkna för det här urvalet.')) : [
-        h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', tasksOnly ? 'Antal engångssaker' : 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
-        h('section', { class: 'panel' }, balance(s, rows, people, show, typical, tasksOnly))
+        h('div', { class: 'row push noprint' }, only ? '' : roomSwitch(), seg('Mät', [['tid', 'Tid'], ['antal', 'Antal'], ['bada', 'Båda']], unit, v => up(() => ui.unit = v)), seg('Person', [['alla', 'Jämför'], ...s.people.map(p => [p, p])], ui.view, v => up(() => ui.view = v)), printBtn('statistik'))),
+      h('div', { class: 'head' }, h('p', { class: 'soft' }, typical ? 'Så fördelas en vecka enligt schemat som gäller nu, utan engångssaker och underhåll.' : from > to ? 'Perioden har inte börjat än.' : `${M.niceDate(from)} ${from.slice(0, 4)} till och med ${to === today ? 'i dag' : M.niceDate(to) + ' ' + to.slice(0, 4)}. ${only ? (only === 'care' ? 'Underhåll' : 'Engångssaker') + ' räknas när det är markerat som gjort.' : 'Planen räknas som gjord om inget annat är noterat.'}`),
+        h('div', { class: 'push noprint' }, seg('Omfattning', [['allt', 'Allt'], ['vardag', 'Vardagssysslor'], ['engang', 'Engångssaker'], ['underhall', 'Underhåll']], typical ? 'vardag' : ui.scope, v => up(() => { ui.scope = v; if (typical && v !== 'vardag') ui.period = 'allt'; open.clear(); })))),
+      !rows.length ? h('div', { class: 'empty' }, h('p', {}, typical ? 'Schemat är tomt än. Fyll i det under Grundschema, så syns fördelningen här.' : only ? (only === 'care' ? 'Inget underhåll' : 'Inga engångssaker') + ' är gjort under den här perioden.' : 'Det finns inget att räkna för det här urvalet.')) : [
+        h('section', { class: 'panel' }, h('div', { class: 'splits' + (unit === 'bada' ? ' two' : '') }, show.min && splitBar(t, 'min', 'Tid', M.dur), show.n && splitBar(t, 'n', only ? (only === 'care' ? 'Antal ytor' : 'Antal engångssaker') : 'Antal sysslor', M.num)), gone ? h('p', { class: 'small soft', style: { 'margin-top': '1rem' } }, `Avvikelser: ${gone}.`) : ''),
+        h('section', { class: 'panel' }, balance(s, rows, people, show, typical, only))
       ],
       printed()
     ].flat();
@@ -417,7 +570,7 @@
       h('div', { class: 'bar', 'aria-hidden': 'true' }, ps.filter(p => t.people[p][k]).map(p => h('i', { class: color(p), title: `${p}: ${fmt(t.people[p][k])}`, style: { flex: t.people[p][k] + ' 1 0' } }))),
       h('p', { class: 'small soft' }, ps.length > 1 ? (diff < .05 ? 'Lika fördelat' : `Skillnad: ${fmt(diff)}`) : '')));
   }
-  function balance(s, rows, people, show, typical, tasksOnly) {
+  function balance(s, rows, people, show, typical, only) {
     const fly = people.length === 2, max = k => Math.max(...rows.flatMap(r => people.map(p => r.people[p][k]))) || 1, mm = max('min'), mn = max('n');
     const bars = (r, p) => [show.min && ['min', mm, M.dur, ''], show.n && ['n', mn, M.num, ' n']].filter(Boolean).map(([k, m, f, c]) => {
       const v = r.people[p][k], txt = f(v) + (k === 'n' && show.min ? ' ggr' : '');
@@ -427,11 +580,11 @@
     const cell = (r, p, cls) => h('td', { class: color(p) + ' ' + (cls || '') }, bars(r, p));
     const line = r => {
       const isOpen = open.has(r.key);
-      const name = h('th', { scope: 'row', class: 'mid' }, h('button', { type: 'button', 'data-k': 'r' + r.key, 'aria-expanded': String(isOpen), title: 'Visa tillfällen', onclick: () => { isOpen ? open.delete(r.key) : open.add(r.key); render(); } }, r.name));
+      const name = h('th', { scope: 'row', class: 'mid' }, h('button', { type: 'button', 'data-k': 'r' + r.key, 'aria-expanded': String(isOpen), title: 'Visa tillfällen', onclick: () => { isOpen ? open.delete(r.key) : open.add(r.key); render(); } }, only === 'care' ? r.name.slice(r.cat.length + 2) : r.name));
       const det = isOpen && h('tr', {}, h('td', { colspan: people.length + 1 }, h('ul', { class: 'detail small' }, r.list.filter(e => people.some(p => e.who.includes(p))).map(e => h('li', {}, typical ? `${M.DAYS_LONG[e.day]}${e.parity ? ', ' + e.parity : ''}${room(e, r)}: ${names(e.who)}` : `${M.DAYS[M.dow(e.date)]} ${M.shortDate(e.date)}${room(e, r)}: ${names(e.who)}, ${M.dur(e.min)}${e.note ? ', ' + e.note : ''}`)))));
       return [h('tr', {}, fly ? [cell(r, people[0], 'left'), name, cell(r, people[1])] : [name, people.map(p => cell(r, p))]), det];
     };
-    const groups = (tasksOnly ? [...new Set([...M.KINDS, ...rows.map(r => r.cat)])].map(k => [k, rows.filter(r => r.cat === k)]) : [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')]]).filter(g => g[1].length);
+    const groups = (only ? [...new Set([...(only === 'task' ? M.KINDS : []), ...rows.map(r => r.cat)])].map(k => [k, rows.filter(r => r.cat === k)]) : [...M.CATS.map(c => [c, rows.filter(r => r.type === 'chore' && r.cat === c)]), ['Engångssaker', rows.filter(r => r.type === 'task')], ['Underhåll', rows.filter(r => r.type === 'care')]]).filter(g => g[1].length);
     const weight = r => people.reduce((a, p) => a + r.people[p][show.min ? 'min' : 'n'], 0);
     const hp = (p, c) => h('th', { scope: 'col', class: c }, tag(p)), hs = h('th', { scope: 'col', class: 'mid' }, 'Syssla');
     return h('table', { class: 'bal' + (fly ? ' fly' : '') }, h('thead', {}, h('tr', {}, fly ? [hp(people[0], 'left'), hs, hp(people[1])] : [hs, people.map(p => hp(p))])),
@@ -479,7 +632,7 @@
         }, [cat, min, h('label', { class: 'row' }, per, 'Rum för rum')])),
       h('section', { class: 'panel' }, h('h2', {}, 'Rum'), h('p', { class: 'soft' }, `Bocka i vad som ska finnas med för varje rum. Varje rum räknas som en egen syssla. Ett nytt rum får samma schema som de andra rummen från och med ${M.niceDate(currentFrom())}.`),
         h('table', { class: 'edit rooms' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Rum'), groups.map(g => h('th', { scope: 'col' }, g)), h('td', {}))), h('tbody', {}, s.rooms.map(r => h('tr', {},
-          h('td', {}, h('input', { type: 'text', value: r, 'aria-label': 'Rum', 'data-k': 'r' + r, onchange: rename(s.rooms, r, M.renameRoom, 'rum') })),
+          h('td', {}, h('input', { type: 'text', value: r, 'aria-label': 'Rum', 'data-k': 'r' + r, onchange: rename([...new Set([...s.rooms, ...M.careRooms(s)])], r, M.renameRoom, 'rum') })),
           groups.map(g => { const c = s.chores.find(x => x.group === g && x.room === r && !x.off); return h('td', {}, h('input', { type: 'checkbox', checked: !!c, 'aria-label': `${g}: ${r}`, 'data-k': 'g' + g + r, onchange: () => change(S => c ? M.removeChore(S, c.name, M.todayISO()) : M.addRoomChore(S, g, r, currentFrom(), roomCat(g))) })); }),
           h('td', {}, s.chores.some(c => c.room === r) ? '' : link('Ta bort', () => change(S => S.rooms = S.rooms.filter(x => x !== r))))))) ),
         adder('Lägg till rum', 'Till exempel Kök', s.rooms, 'rum', (S, n) => S.rooms.push(n))),

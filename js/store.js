@@ -3,7 +3,7 @@
   'use strict';
   const M = window.Model, F = window.Files;
   const KEY = 'familjesysslor.data', KNOWN = 'familjesysslor.filer';
-  const DIRS = ['Schema', 'Veckor', 'Engångssaker'];
+  const DIRS = ['Schema', 'Veckor', 'Engångssaker', 'Underhåll'];
   const supported = 'showDirectoryPicker' in window;
   let S = null, known = {}, dir = null, rev = 0, timer = null, running = null, again = false;
   /* status: none | locked | busy | ok | conflict | error | unsupported */
